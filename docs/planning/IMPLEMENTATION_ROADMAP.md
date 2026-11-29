@@ -382,8 +382,8 @@ New:
    fixtures, the recognition bench and the capture spike; `LOOK_HEBREW_OCR.md` marked withdrawn;
    the ledger rows for L3 removed. Close PR #14.
 7. **Permission and capture:** `ScreenRecordingPermission`, `ScreenCapturer` and the size cap,
-   taken from PR #14 without the reader; the image encoded to fit 10 MB. Done 2026-11-29:
-   PNG first, then JPEG at 0.85 to 0.4; no rung fitting fails the Look rather than shrinking it.
+   taken from PR #14 without the reader; the image encoded to fit 10 MB. Built 2026-11-29:
+   PNG first, then JPEG at 0.85 to 0.4. What happens when no rung fits is open for the owner.
 8. **Model, test-first:** `LookSuggestion` and its parser (bad JSON, too many items, over-long
    titles, unknown symbols); `LookTool` with a fixed schema, a tier and validation per tool;
    `LookPrompt` for both turns; `LookActionURL` kept. `LookTests` rewritten around hostile input.

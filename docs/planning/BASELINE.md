@@ -662,11 +662,11 @@ Same kind of Devin macOS VM: macOS 26.6.2, Xcode 27 RC, Dark mode, `AppleLanguag
 
 | Check | On the VM |
 | --- | --- |
-| `./Scripts/run-tests.sh` | **Pass.** All 125 harnesses in 136 s: step 6's 124 plus `LookCaptureTests` |
+| `./Scripts/run-tests.sh` | **Pass.** All 125 harnesses in 124 s: step 6's 124 plus `LookCaptureTests` |
 | `./Scripts/lint.sh` | **Pass.** 78 warnings, the baseline's count |
 | Model purity grep | **Pass.** Nothing |
 | Debug build, `CODE_SIGNING_ALLOWED=NO` | **Pass.** No compiler warnings; only the two AppIntents lines |
-| `LookCaptureTests` | **Pass.** A flat 4096 × 2304 image stays PNG; a noise image of that size is 8,587,834 bytes as JPEG and decodes at full size; a 16-byte budget fails |
+| `LookCaptureTests` | **Pass.** A flat 3024 × 1964 image stays PNG; a noise image of that size is 8,587,834 bytes as JPEG and decodes at full size; a 16-byte budget fails; a cancelled encode throws `CancellationError` |
 | `TINYCAST_TEST_LOOK_CAPTURE=1 ./Scripts/run-tests.sh LookCaptureTests` | **Pass.** 1600 × 1200, 2,844,778 bytes as PNG, and the harness's own magenta panel is absent. With `excludingApplications: []` the same check fails (`own window left out: 1.0`) |
 
 The live capture is opt-in because it needs Screen Recording for the process running the suite.

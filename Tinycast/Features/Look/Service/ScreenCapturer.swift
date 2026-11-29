@@ -7,9 +7,16 @@ import UniformTypeIdentifiers
 enum ScreenCapturer {
     enum Failure: Error { case noDisplay, encoding, tooLarge }
 
+    /// Nil off every display: unlike `NSScreen.underCursor`, never falls back to `NSScreen.main`.
+    @MainActor
+    static func screenUnderPointer() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+    }
+
     @MainActor
     static func displayUnderPointer() -> CGDirectDisplayID? {
-        NSScreen.underCursor?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        screenUnderPointer()?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     }
 
     static func capture(display displayID: CGDirectDisplayID) async throws -> CGImage {
@@ -33,7 +40,10 @@ enum ScreenCapturer {
     /// The bytes the AI route sends as a data URL; never written to a file, cache or pasteboard.
     @concurrent
     static func encode(_ image: CGImage, budget: Int = AIAttachmentBudget.maxBytes) async throws -> AIImage {
-        guard let fit = try LookImageEncoding.first(fitting: budget, encode: { try data(image, as: $0) })
+        guard let fit = try LookImageEncoding.first(fitting: budget, encode: {
+            try Task.checkCancellation()
+            return try data(image, as: $0)
+        })
         else { throw Failure.tooLarge }
         return AIImage(data: fit.data, mimeType: fit.encoding.mimeType)
     }

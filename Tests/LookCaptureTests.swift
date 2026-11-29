@@ -26,6 +26,7 @@ struct LookCaptureTests {
         await flatScreenStaysPNG()
         await noisyScreenFallsToJPEG()
         await tinyBudgetFails()
+        await cancelledEncodeStops()
         if ProcessInfo.processInfo.environment["TINYCAST_TEST_LOOK_CAPTURE"] == "1" {
             await liveCaptureLeavesOwnWindowsOut()
         } else {
@@ -94,10 +95,24 @@ struct LookCaptureTests {
         }
     }
 
+    static func cancelledEncodeStops() async {
+        let page = image(width: 64, height: 64) { _ in }
+        let task = Task { try await ScreenCapturer.encode(page, budget: 16) }
+        task.cancel()
+        do {
+            _ = try await task.value
+            expect(false, "a cancelled encode must not return")
+        } catch is CancellationError {
+            expect(true, "a cancelled encode throws CancellationError")
+        } catch {
+            expect(false, "cancelled encode ran on: \(error)")
+        }
+    }
+
     static func liveCaptureLeavesOwnWindowsOut() async {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        guard let screen = NSScreen.underCursor,
+        guard let screen = ScreenCapturer.screenUnderPointer(),
             let display = ScreenCapturer.displayUnderPointer()
         else { return expect(false, "a display under the pointer") }
         let frame = NSRect(
