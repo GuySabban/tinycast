@@ -60,6 +60,7 @@ before resolving it. New files the fork owns (`Scripts/fork/`, `docs/planning/`)
 | Clipboard (v0.12.15) | `Scripts/run-tests.sh` | fork harness block | Registered `StagedImageClipboardTests` with the shipped manager, store and pasteboard reader | Reproduces the filename-over-pixels bug on a private pasteboard without touching the user's clipboard |
 | L4 | `Scripts/run-tests.sh` | fork harness block, after `StagedImageClipboardTests` | Added a one-line `run LookTests` entry | Compiles `Tinycast/Features/Look/Model/*.swift`, which is fork-owned |
 | L5 | `Scripts/run-tests.sh` | after the fork harness block | Run the Node tool spike tests in the full suite or as `LookToolSpikeTests` | Tests the fork-only probe and live loopback offline, without Codex or screenshots of the user's screen |
+| L7 | `Scripts/run-tests.sh` | fork harness block, after `LookTests` | Added a three-line `run LookCaptureTests` entry | Compiles the fork-owned Look model and service with upstream's `AIRequest`, `AITool`, `JSONValue` and `ScreenTarget`, so a merge that renames one breaks this entry |
 
 `Tinycast.xcodeproj/project.pbxproj` is regenerated from `project.yml` by `xcodegen generate` and is
 never edited by hand.
