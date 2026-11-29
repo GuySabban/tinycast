@@ -11,8 +11,9 @@ struct PackageInstallSettingsSection: View {
                 isOn: Binding(
                     get: { settings.isEnabled },
                     set: { enabled in
-                        if core.mainApp != nil {
+                        if let mainApp = core.mainApp {
                             settings.isEnabled = enabled
+                            if !enabled { mainApp.send(.packageInstallDisabled) }
                         } else {
                             core.packageInstallCoordinator.setEnabled(enabled)
                         }

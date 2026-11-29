@@ -39,6 +39,7 @@ struct WebSearchCoordinatorTests {
         await copyingALink()
         await switchingOffStopsTheSearch()
         await reloadingTheSwitchStopsTheSearch()
+        await anOffNoticeStopsTheSearchEvenWhenTheSwitchIsBackOn()
         await removingTheKeyForgetsResults()
         await reloadingTheKeyForgetsResults()
         await removingTheKeyStopsASearch()
@@ -312,6 +313,23 @@ struct WebSearchCoordinatorTests {
             expect(!w.coordinator.isAvailable, "main adopts off from the other Settings store")
             await expectSettles("the peer's off switch stops the request") { ExaFixture.stopped == 1 }
             expect(w.coordinator.launcherRows(for: "swift").isEmpty, "the peer's off switch hides rows")
+            ExaFixture.release(lite)
+        }
+    }
+
+    static func anOffNoticeStopsTheSearchEvenWhenTheSwitchIsBackOn() async {
+        ExaFixture.reset(.hold)
+        await world("peer-switch-off-on") { w in
+            w.coordinator.search("swift")
+            await expectSettles("the request is in flight") { ExaFixture.requests.count == 1 }
+            w.settingsPeer.isEnabled = false
+            w.settingsPeer.isEnabled = true
+            w.coordinator.reloadSettings()
+            expect(w.session.state == .searching(query: "swift"), "the final on value does not cancel the search")
+            w.coordinator.cancelSearch()
+            await expectSettles("the off notice stops the request") { ExaFixture.stopped == 1 }
+            expect(w.coordinator.isAvailable, "cancelling does not overwrite the final switch value")
+            expect(w.coordinator.launcherRows(for: "swift").isEmpty, "no rows from the cancelled search")
             ExaFixture.release(lite)
         }
     }

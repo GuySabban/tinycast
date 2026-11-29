@@ -14,8 +14,9 @@ struct WebSearchSettingsSection: View {
             Toggle(isOn: Binding(
                 get: { settings.isEnabled },
                 set: { enabled in
-                    if core.mainApp != nil {
+                    if let mainApp = core.mainApp {
                         settings.isEnabled = enabled
+                        if !enabled { mainApp.send(.webSearchDisabled) }
                     } else {
                         core.webSearchCoordinator.setEnabled(enabled)
                     }

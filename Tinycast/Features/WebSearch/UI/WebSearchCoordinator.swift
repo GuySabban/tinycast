@@ -58,7 +58,11 @@ final class WebSearchCoordinator {
     }
 
     private func applyEnabled() {
-        if !settings.isEnabled { session.cancel() }
+        if !settings.isEnabled { cancelSearch() }
+    }
+
+    func cancelSearch() {
+        session.cancel()
     }
 
     func keyDidChange(removed: Bool) {

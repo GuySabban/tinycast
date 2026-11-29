@@ -65,7 +65,7 @@ final class PackageInstallCoordinator {
     func applyEnabled() {
         guard settings.isEnabled else {
             index.stop()
-            cancel()
+            cancelPendingInstall()
             return
         }
         index.start()
@@ -147,7 +147,7 @@ final class PackageInstallCoordinator {
     static let lookupPillDelay: Duration = .milliseconds(300)
 
     /// Cancelling a lookup ends the flow silently; it is never reported as a failure.
-    private func cancel() {
+    func cancelPendingInstall() {
         guard flow != nil, liveRun == nil else { return }
         flow?.cancel()
         flow = nil
@@ -162,7 +162,7 @@ final class PackageInstallCoordinator {
             self.isLookupPillShown = true
             self.core.showProgress(
                 String(localized: "Looking up \(token) on Homebrew…"),
-                onCancel: { [weak self] in self?.cancel() })
+                onCancel: { [weak self] in self?.cancelPendingInstall() })
         }
     }
 

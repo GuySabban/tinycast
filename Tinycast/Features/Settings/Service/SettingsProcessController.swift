@@ -236,6 +236,10 @@ final class SettingsProcessController {
             if stagedBackup?.preview.id == id { discardStagedBackup() }
         case .checkForUpdates:
             core.updateCoordinator.checkForUpdates()
+        case .packageInstallDisabled:
+            core.packageInstallCoordinator.cancelPendingInstall()
+        case .webSearchDisabled:
+            core.webSearchCoordinator.cancelSearch()
         case .webSearchKeyChanged(let removed):
             core.webSearchCoordinator.keyDidChange(removed: removed)
         case .showSupport:

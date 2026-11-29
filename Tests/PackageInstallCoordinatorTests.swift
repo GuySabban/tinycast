@@ -117,6 +117,20 @@ struct PackageInstallCoordinatorTests {
         try await Task.sleep(for: .milliseconds(800))
         expect(core.events == ["progress", "hide"], "cancelling hides the pill, and no dialog follows")
         coordinator.setEnabled(true)
+
+        core.events = []
+        coordinator.install(token: "blender")
+        await expectSettles("a pending lookup is showing progress before the peer toggles") {
+            core.events == ["progress"]
+        }
+        fixture.settingsPeer.isEnabled = false
+        fixture.settingsPeer.isEnabled = true
+        coordinator.reloadSettings()
+        expect(core.events == ["progress"], "an unchanged final preference does not cancel the lookup")
+        coordinator.cancelPendingInstall()
+        try await Task.sleep(for: .milliseconds(800))
+        expect(core.events == ["progress", "hide"], "the off notice cancels the lookup despite the final on value")
+        expect(fixture.settings.isEnabled, "cancelling does not overwrite the final switch value")
         fixture.store.stop()
 
         print("\(passes) passed, \(failures) failed")
