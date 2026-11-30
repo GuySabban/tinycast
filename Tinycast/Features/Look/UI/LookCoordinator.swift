@@ -38,6 +38,9 @@ final class LookCoordinator {
     @ObservationIgnored private let openLookScreen: @MainActor () -> Void
     @ObservationIgnored private let closeLookScreen: @MainActor () -> Void
     @ObservationIgnored private let openCalendarDraft: @MainActor (EventDraft) -> Bool
+    @ObservationIgnored private let openMailDraft: @MainActor (URL) -> Bool
+    @ObservationIgnored private let openURL: @MainActor (URL) -> Bool
+    @ObservationIgnored private let openMapsDirections: @MainActor (URL) -> Bool
     @ObservationIgnored private let openAISettings: @MainActor () -> Void
     @ObservationIgnored private let relaunchApp: @MainActor () -> Void
     @ObservationIgnored private let syncCommandVisibility: @MainActor (Bool) -> Void
@@ -63,6 +66,9 @@ final class LookCoordinator {
         openLookScreen: @escaping @MainActor () -> Void,
         closeLookScreen: @escaping @MainActor () -> Void = {},
         openCalendarDraft: @escaping @MainActor (EventDraft) -> Bool = { _ in false },
+        openMailDraft: @escaping @MainActor (URL) -> Bool = { _ in false },
+        openURL: @escaping @MainActor (URL) -> Bool = { _ in false },
+        openMapsDirections: @escaping @MainActor (URL) -> Bool = { _ in false },
         openAISettings: @escaping @MainActor () -> Void,
         relaunchApp: @escaping @MainActor () -> Void = {},
         syncCommandVisibility: @escaping @MainActor (Bool) -> Void = { _ in }
@@ -83,6 +89,9 @@ final class LookCoordinator {
         self.openLookScreen = openLookScreen
         self.closeLookScreen = closeLookScreen
         self.openCalendarDraft = openCalendarDraft
+        self.openMailDraft = openMailDraft
+        self.openURL = openURL
+        self.openMapsDirections = openMapsDirections
         self.openAISettings = openAISettings
         self.relaunchApp = relaunchApp
         self.syncCommandVisibility = syncCommandVisibility
@@ -207,7 +216,7 @@ final class LookCoordinator {
                 let result = try await session.act(action)
                 guard self.generation == gen else { return }
                 self.applyAct(.completed(actionTitle: title, reply: result.reply, receipts: result.receipts))
-                self.completeHandOverIfNeeded(result.receipts)
+                self.completeHandOverIfNeeded(actionTitle: title, reply: result.reply, receipts: result.receipts)
             } catch let failure as LookTurns.ActFailure {
                 guard self.generation == gen else { return }
                 if failure.underlying is CancellationError {
@@ -268,21 +277,35 @@ final class LookCoordinator {
         }
     }
 
-    private func completeHandOverIfNeeded(_ receipts: [LookToolReceipt]) {
-        if let draftReceipt = receipts.last(where: {
-            if case .calendarDraftEvent = $0.kind, $0.outcome == .succeeded { return true }
-            return false
-        }), case .calendarDraftEvent(let title, let start, let duration, let location, let notes) = draftReceipt.kind {
+    private func completeHandOverIfNeeded(
+        actionTitle: String, reply: String, receipts: [LookToolReceipt]
+    ) {
+        guard let index = receipts.firstIndex(where: \.handsOverToAnotherWindow) else { return }
+        let handOver = receipts[index]
+        let opened: Bool
+        switch handOver.kind {
+        case .copyText:
+            return
+        case .calendarDraftEvent(let title, let start, let duration, let location, let notes):
             let draft = EventDraft(
                 title: title, durationMinutes: duration, fixedStart: start,
                 location: location, notes: notes)
-            if openCalendarDraft(draft) {
-                return
-            }
+            opened = openCalendarDraft(draft)
+            if opened { return }
+        case .mailDraft(_, _, let url):
+            opened = openMailDraft(url)
+        case .openURL(let url):
+            opened = openURL(url)
+        case .mapsDirections(_, let url):
+            opened = openMapsDirections(url)
         }
-        if receipts.contains(where: \.handsOverToAnotherWindow) {
+        if opened {
             cancelAndReset()
             closeLookScreen()
+        } else {
+            var updated = receipts
+            updated[index] = LookToolReceipt(id: handOver.id, kind: handOver.kind, outcome: .failed)
+            applyAct(.completed(actionTitle: actionTitle, reply: reply, receipts: updated))
         }
     }
 

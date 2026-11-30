@@ -493,6 +493,8 @@ private func runAll() async {
 
     do {
         var closedCount = 0
+        var mailURLs: [URL] = []
+        let mailURL = URL(string: "mailto:dana@example.com?subject=Reply")!
         let defaults = makeDefaults()
         let settings = LookSettingsStore(defaults: defaults)
         settings.isEnabled = true
@@ -505,9 +507,7 @@ private func runAll() async {
                 receipts: [
                     LookToolReceipt(
                         id: 0,
-                        kind: .mailDraft(
-                            to: ["dana@example.com"], subject: "Reply",
-                            url: URL(string: "mailto:dana@example.com?subject=Reply")!),
+                        kind: .mailDraft(to: ["dana@example.com"], subject: "Reply", url: mailURL),
                         outcome: .succeeded)
                 ])
         }
@@ -521,12 +521,55 @@ private func runAll() async {
             makeTurns: { _, _, _, _ in fake },
             openLookScreen: {},
             closeLookScreen: { closedCount += 1 },
+            openMailDraft: { mailURLs.append($0); return true },
             openAISettings: {})
         coordinator.start()
         _ = await waitUntil { if case .ready = coordinator.phase { true } else { false } }
         coordinator.activate(.customAction("Draft mail"))
         let closed = await waitUntil { closedCount == 1 && coordinator.phase == .idle }
-        check(closed, "mail_draft hand-over closes Look and resets to idle")
+        check(closed && mailURLs == [mailURL], "mail_draft opens mailto URL after turn completes and closes Look")
+    }
+
+    do {
+        var closedCount = 0
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        settings.hasAcceptedNotice = true
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [] }
+        fake.actHandler = { _ in
+            LookTurns.ActResult(
+                reply: "Opening.",
+                receipts: [
+                    LookToolReceipt(
+                        id: 0,
+                        kind: .mapsDirections(destination: "12 Herzl St", url: URL(string: "maps://?daddr=12%20Herzl%20St")!),
+                        outcome: .succeeded)
+                ])
+        }
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { true },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: {},
+            closeLookScreen: { closedCount += 1 },
+            openMapsDirections: { _ in false },
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil { if case .ready = coordinator.phase { true } else { false } }
+        coordinator.activate(.customAction("Directions"))
+        let stayedFailed = await waitUntil {
+            if case .ready(_, .completed(_, _, let receipts)) = coordinator.phase {
+                return receipts.count == 1 && receipts[0].outcome == .failed
+            }
+            return false
+        }
+        check(stayedFailed && closedCount == 0, "Failed post-turn hand-over keeps Look open with failed receipt")
     }
 
     do {

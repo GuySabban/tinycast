@@ -10,25 +10,16 @@ final class LookToolServer {
     struct Handlers {
         var copyText: @MainActor (String) -> Bool
         var canDraftCalendarEvent: @MainActor () -> Bool
-        var openMailDraft: @MainActor (URL) -> Bool
         var confirmOpenURL: @MainActor (URL) async -> Bool
-        var openURL: @MainActor (URL) -> Bool
-        var openMapsDirections: @MainActor (URL) -> Bool
 
         init(
             copyText: @escaping @MainActor (String) -> Bool,
             canDraftCalendarEvent: @escaping @MainActor () -> Bool = { false },
-            openMailDraft: @escaping @MainActor (URL) -> Bool = { _ in false },
-            confirmOpenURL: @escaping @MainActor (URL) async -> Bool = { _ in false },
-            openURL: @escaping @MainActor (URL) -> Bool = { _ in false },
-            openMapsDirections: @escaping @MainActor (URL) -> Bool = { _ in false }
+            confirmOpenURL: @escaping @MainActor (URL) async -> Bool = { _ in false }
         ) {
             self.copyText = copyText
             self.canDraftCalendarEvent = canDraftCalendarEvent
-            self.openMailDraft = openMailDraft
             self.confirmOpenURL = confirmOpenURL
-            self.openURL = openURL
-            self.openMapsDirections = openMapsDirections
         }
     }
 
@@ -49,6 +40,7 @@ final class LookToolServer {
     private var stopped = false
     private var armed = false
     private var isConfirming = false
+    private var hasHandOver = false
     private var calls = 0
     private var connections = 0
     private let cancelled = Mutex(false)
@@ -324,9 +316,13 @@ final class LookToolServer {
             return copied ? result("Copied text to the clipboard.") : result("Copy failed.", error: true)
 
         case .calendarDraftEvent(let title, let start, let durationMinutes, let location, let notes):
+            guard !hasHandOver else {
+                return result("Only one hand-over action is allowed per Look turn.", error: true)
+            }
             guard let available = performSync(canDispatch: canStart, { handlers.canDraftCalendarEvent() }) else {
                 return result("The Look turn has ended.", error: true)
             }
+            if available { hasHandOver = true }
             record(
                 .calendarDraftEvent(
                     title: title, start: start, durationMinutes: durationMinutes,
@@ -337,24 +333,31 @@ final class LookToolServer {
                 : result("Calendar is turned off or access is not granted in Settings.", error: true)
 
         case .mailDraft(let to, let subject, _, let url):
-            guard let opened = performSync(canDispatch: canStart, { handlers.openMailDraft(url) }) else {
+            guard !hasHandOver else {
+                return result("Only one hand-over action is allowed per Look turn.", error: true)
+            }
+            guard performSync(canDispatch: canStart, { true }) != nil else {
                 return result("The Look turn has ended.", error: true)
             }
-            record(.mailDraft(to: to, subject: subject, url: url), outcome: opened ? .succeeded : .failed)
-            return opened
-                ? result("Opened an email draft in the default mail app.")
-                : result("Couldn't open the mail app.", error: true)
+            hasHandOver = true
+            record(.mailDraft(to: to, subject: subject, url: url), outcome: .succeeded)
+            return result("Prepared an email draft in the default mail app.")
 
         case .mapsDirections(let destination, let url):
-            guard let opened = performSync(canDispatch: canStart, { handlers.openMapsDirections(url) }) else {
+            guard !hasHandOver else {
+                return result("Only one hand-over action is allowed per Look turn.", error: true)
+            }
+            guard performSync(canDispatch: canStart, { true }) != nil else {
                 return result("The Look turn has ended.", error: true)
             }
-            record(.mapsDirections(destination: destination, url: url), outcome: opened ? .succeeded : .failed)
-            return opened
-                ? result("Opened directions in Apple Maps.")
-                : result("Couldn't open Apple Maps.", error: true)
+            hasHandOver = true
+            record(.mapsDirections(destination: destination, url: url), outcome: .succeeded)
+            return result("Prepared directions in Apple Maps.")
 
         case .openURL(let url):
+            guard !hasHandOver else {
+                return result("Only one hand-over action is allowed per Look turn.", error: true)
+            }
             guard !isConfirming else {
                 return result("Another confirmation is already open.", error: true)
             }
@@ -367,17 +370,19 @@ final class LookToolServer {
             guard !cancelled.withLock({ $0 }), isActive, isPeerAlive() else {
                 return result("The Look turn has ended.", error: true)
             }
+            guard !hasHandOver else {
+                return result("Only one hand-over action is allowed per Look turn.", error: true)
+            }
             guard approved else {
                 record(.openURL(url: url), outcome: .declined)
                 return result("The person declined to open the URL.", error: true)
             }
-            guard let opened = performSync(canDispatch: isPeerAlive, { handlers.openURL(url) }) else {
+            guard performSync(canDispatch: isPeerAlive, { true }) != nil else {
                 return result("The Look turn has ended.", error: true)
             }
-            record(.openURL(url: url), outcome: opened ? .succeeded : .failed)
-            return opened
-                ? result("Opened URL in the default browser.")
-                : result("Couldn't open the URL.", error: true)
+            hasHandOver = true
+            record(.openURL(url: url), outcome: .succeeded)
+            return result("Approved opening URL in the default browser.")
 
         default:
             return result("Tool unavailable.", error: true)

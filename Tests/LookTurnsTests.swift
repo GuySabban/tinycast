@@ -25,9 +25,7 @@ struct LookTurnsTests {
             appName: "Test App", bundleID: "test.app", windowTitle: "Test Window",
             date: Date(), timeZone: .gmt, language: "en-US", tools: [.mailSend])
         var clipboard: [String] = []
-        var mailURLs: [URL] = []
-        var mapsURLs: [URL] = []
-        var openedURLs: [URL] = []
+        var confirmedURLs: [URL] = []
 
         func turns(_ mode: String, duration: Duration = .seconds(10)) -> LookTurns {
             LookTurns(
@@ -37,10 +35,7 @@ struct LookTurnsTests {
                 handlers: .init(
                     copyText: { clipboard.append($0); return true },
                     canDraftCalendarEvent: { true },
-                    openMailDraft: { mailURLs.append($0); return true },
-                    confirmOpenURL: { _ in true },
-                    openURL: { openedURLs.append($0); return true },
-                    openMapsDirections: { mapsURLs.append($0); return true }),
+                    confirmOpenURL: { confirmedURLs.append($0); return true }),
                 suggestDuration: duration, actDuration: duration)
         }
 
@@ -54,16 +49,21 @@ struct LookTurnsTests {
             "Returns exact copy receipt")
         try expect(clipboard == ["Copied שלום"], "Typed copy through a separate ephemeral Codex thread")
 
-        let handover = try await turns("handover").act(.custom("Draft event and open directions"))
-        try expect(handover.receipts.count == 4, "Hand-over turn records all four tier A receipts")
-        try expect(mailURLs.count == 1 && mapsURLs.count == 1 && openedURLs.count == 1,
-                   "Hand-over tools execute through injected handlers")
+        let handover = try await turns("handover").act(.custom("Open directions and copy address"))
+        try expect(handover.receipts.count == 2, "Hand-over turn records maps_directions + copy_text receipts")
+        try expect(handover.receipts[0].tool == .mapsDirections && handover.receipts[1].tool == .copyText,
+                   "Non-focus-stealing hand-over lets Codex finish remaining steps")
+        try expect(clipboard == ["Copied שלום", "12 Herzl St"], "Copy after hand-over ran to completion")
+        let openURLTurn = try await turns("open-url").act(.custom("Open link"))
+        try expect(confirmedURLs.map(\.absoluteString) == ["https://example.com"], "open_url asks confirmation")
+        try expect(openURLTurn.receipts.first?.tool == .openURL && openURLTurn.receipts.first?.outcome == .succeeded,
+                   "Approved open_url recorded for post-turn hand-over")
         do {
             _ = try await look.act(.custom("Try again"))
             throw Failure(message: "A second act spent another Look budget")
         } catch LookTurns.Failure.alreadyStarted { }
         let successfulTurns = try auditLines(audit)
-        try expect(successfulTurns.count == 3 && Set(successfulTurns).count == 3, "Different processes for suggest and act")
+        try expect(successfulTurns.count == 4 && Set(successfulTurns).count == 4, "Different processes for suggest and act")
 
         for unsafe in ["endpoint", "account", "mcp-list", "mcp-name"] {
             var refused = false
@@ -79,7 +79,7 @@ struct LookTurnsTests {
 
         let cancellation = Task { try await turns("copy-loop").act(.custom("Copy test")) }
         do {
-            try await waitForCopies { clipboard.count >= 3 }
+            try await waitForCopies { clipboard.count >= 4 }
         } catch {
             cancellation.cancel()
             throw error
@@ -91,7 +91,7 @@ struct LookTurnsTests {
         } catch let failure as LookTurns.ActFailure {
             try expect(failure.underlying is CancellationError, "Preserves cancellation")
             try expect(failure.receipts.count >= 2, "Fixture copied before cancellation")
-            let expected = clipboard.dropFirst().enumerated().map {
+            let expected = clipboard.dropFirst(2).enumerated().map {
                 LookToolReceipt(id: $0.offset, kind: .copyText(text: $0.element), outcome: .succeeded)
             }
             try expect(failure.receipts == expected, "Cancellation returns all completed copies")
@@ -259,11 +259,14 @@ struct LookTurnsTests {
                 assert approval('tinycast-look', 'copy_text') == ('accept' if act else 'decline')
                 if mode == 'handover':
                     assert act
-                    assert call_tool('calendar_draft_event', {'title':'Demo', 'start':'2026-12-01T10:00:00Z'})['isError'] is False
-                    assert call_tool('mail_draft', {'to':['dana@example.com'], 'subject':'Hi'})['isError'] is False
                     assert call_tool('maps_directions', {'destination':'12 Herzl St'})['isError'] is False
-                    assert call_tool('open_url', {'url':'https://example.com'})['isError'] is False
+                    assert call_tool('mail_draft', {'to':['dana@example.com'], 'subject':'Hi'})['isError'] is True
+                    assert copy_text('12 Herzl St')['isError'] is False
                     answer = 'Handed over.'
+                elif mode == 'open-url':
+                    assert act
+                    assert call_tool('open_url', {'url':'https://example.com'})['isError'] is False
+                    answer = 'Opened.'
                 elif act:
                     assert 'Chosen action' in prompt and 'Copy test' in prompt
                     result = copy_text('Copied שלום')

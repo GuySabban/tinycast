@@ -17,18 +17,13 @@ struct LookToolServerTests {
 
     private static func servesTierAToolsWithTheTurnToken() async throws {
         var copies: [String] = []
-        var mailURLs: [URL] = []
-        var mapsURLs: [URL] = []
-        var calendarAvailable = true
+        var calendarAvailable = false
         let server = LookToolServer(
             deadline: .now.advanced(by: .seconds(10)),
             handlers: .init(
                 copyText: { copies.append($0); return true },
                 canDraftCalendarEvent: { calendarAvailable },
-                openMailDraft: { mailURLs.append($0); return true },
-                confirmOpenURL: { _ in false },
-                openURL: { _ in false },
-                openMapsDirections: { mapsURLs.append($0); return true }))
+                confirmOpenURL: { _ in false }))
         let next = LookToolServer(
             deadline: .now.advanced(by: .seconds(10)),
             handlers: .init(copyText: { _ in false }))
@@ -88,27 +83,28 @@ struct LookToolServerTests {
         let unicode = try await client.request(Self.call("copy_text", arguments: #"{"text":"\#(text)"}"#))
         expect(!unicode.isError && copies == [text], "Preserves Hebrew, ZWJ emoji and Persian ZWNJ")
 
-        let cal = try await client.request(Self.call(
-            "calendar_draft_event",
-            arguments: #"{"title":"Standup","start":"2026-12-01T10:00:00Z","duration_minutes":45,"location":"HQ"}"#))
-        expect(!cal.isError, "calendar_draft_event succeeds when calendar is available")
-        calendarAvailable = false
         let calUnavailable = try await client.request(Self.call(
             "calendar_draft_event",
             arguments: #"{"title":"Standup","start":"2026-12-01T10:00:00Z"}"#))
         expect(calUnavailable.isError, "calendar_draft_event errors when calendar is unavailable")
 
-        let mail = try await client.request(Self.call(
+        calendarAvailable = true
+        let cal = try await client.request(Self.call(
+            "calendar_draft_event",
+            arguments: #"{"title":"Standup","start":"2026-12-01T10:00:00Z","duration_minutes":45,"location":"HQ"}"#))
+        expect(!cal.isError, "calendar_draft_event succeeds when calendar is available")
+
+        // A second hand-over in the same turn is refused so earlier drafts are never silently dropped.
+        let secondCal = try await client.request(Self.call(
+            "calendar_draft_event",
+            arguments: #"{"title":"Second","start":"2026-12-01T11:00:00Z"}"#))
+        let secondHandOver = try await client.request(Self.call(
             "mail_draft",
             arguments: #"{"to":["dana@example.com"],"subject":"Hello","body":"Line 1"}"#))
-        expect(!mail.isError && mailURLs.count == 1 && mailURLs[0].scheme == "mailto", "mail_draft opens mailto URL")
+        expect(secondCal.isError && secondHandOver.isError, "Second hand-over in same turn is refused")
+        expect(server.receipts.filter(\.handsOverToAnotherWindow).count == 1, "Only the first hand-over is recorded")
 
-        let maps = try await client.request(Self.call(
-            "maps_directions",
-            arguments: #"{"destination":"12 Herzl St, Tel Aviv"}"#))
-        expect(!maps.isError && mapsURLs.count == 1 && mapsURLs[0].scheme == "maps", "maps_directions opens maps URL")
-
-        // 8 calls total already used (3 invalid + 5 valid); 9th must be refused.
+        // 8 calls used (3 invalid + 1 copy + 1 unavailable cal + 1 cal + 2 refused hand-overs); 9th is refused.
         let excess = try await client.request(copy)
         expect(excess.isError && copies.count == 1, "Ninth call is refused before copy")
         server.stop()
@@ -119,7 +115,6 @@ struct LookToolServerTests {
 
     private static func openURLRequiresConfirmationAndRespectsCancellation() async throws {
         var confirmedURLs: [URL] = []
-        var openedURLs: [URL] = []
         var approveNext = false
         let server = LookToolServer(
             deadline: .now.advanced(by: .seconds(10)),
@@ -128,10 +123,6 @@ struct LookToolServerTests {
                 confirmOpenURL: { url in
                     confirmedURLs.append(url)
                     return approveNext
-                },
-                openURL: { url in
-                    openedURLs.append(url)
-                    return true
                 }))
         defer { server.stop() }
         guard case .url(let url, _, let token) = try await server.start().transport else {
@@ -143,18 +134,19 @@ struct LookToolServerTests {
 
         let declined = try await client.request(Self.call(
             "open_url", arguments: #"{"url":"https://example.com/secret?token=123"}"#))
-        expect(declined.isError && openedURLs.isEmpty && confirmedURLs.count == 1, "Declined open_url does not open")
+        expect(declined.isError && confirmedURLs.count == 1, "Declined open_url returns error")
         expect(server.receipts.last?.outcome == .declined, "Declined open_url recorded as declined")
 
         approveNext = true
         let approved = try await client.request(Self.call(
             "open_url", arguments: #"{"url":"https://example.com/docs"}"#))
-        expect(!approved.isError && openedURLs.map(\.absoluteString) == ["https://example.com/docs"],
-               "Approved open_url opens the exact validated URL")
-        expect(server.receipts.last?.outcome == .succeeded, "Approved open_url recorded as succeeded")
+        expect(!approved.isError, "Approved open_url succeeds after prior decline")
+        expect(
+            server.receipts.last == .init(
+                id: 1, kind: .openURL(url: URL(string: "https://example.com/docs")!), outcome: .succeeded),
+            "Approved open_url recorded as succeeded with exact validated URL")
 
-        // Cancellation while waiting for user confirmation must prevent opening even if confirm returns true.
-        var lateOpened = false
+        // Cancellation while waiting for user confirmation must prevent recording a succeeded receipt.
         let cancelServer = LookToolServer(
             deadline: .now.advanced(by: .seconds(10)),
             handlers: .init(
@@ -162,8 +154,7 @@ struct LookToolServerTests {
                 confirmOpenURL: { _ in
                     try? await Task.sleep(for: .milliseconds(150))
                     return true
-                },
-                openURL: { _ in lateOpened = true; return true }))
+                }))
         defer { cancelServer.stop() }
         guard case .url(let cancelURL, _, let cancelToken) = try await cancelServer.start().transport else {
             fatalError("Expected URL transport")
@@ -178,7 +169,7 @@ struct LookToolServerTests {
         cancelServer.stop()
         _ = await inFlight.value
         try await Task.sleep(for: .milliseconds(150))
-        expect(!lateOpened, "Stop during open_url confirmation prevents opening URL")
+        expect(cancelServer.receipts.isEmpty, "Stop during open_url confirmation prevents recording hand-over")
     }
 
     private static func nonLoopbackIPv4Address() -> String? {
