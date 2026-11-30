@@ -14,6 +14,9 @@ final class LookToolServer {
 
     private static let tool = LookTool.copyText
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26"]
+    private static let maxConnections = 8
+    private static let headerTimeout: Duration = .milliseconds(250)
+    private static let requestTimeout: Duration = .seconds(1)
     nonisolated private static let maxHeaderBytes = 8_192
     nonisolated private static let maxBodyBytes = 131_072
     private static let handle = "look"
@@ -25,6 +28,7 @@ final class LookToolServer {
     private var stopped = false
     private var armed = false
     private var calls = 0
+    private var connections = 0
     private let cancelled = Mutex(false)
     private(set) var copyReceipts: [CopyReceipt] = []
 
@@ -45,7 +49,6 @@ final class LookToolServer {
         let listener = try NetworkListener(
             using: .parameters { TCP() }
                 .localEndpoint(.hostPort(host: .ipv4(.loopback), port: .any)))
-        listener.newConnectionLimit = 8
         let port = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 ready = continuation
@@ -62,7 +65,6 @@ final class LookToolServer {
                             default: break
                             }
                         }.run { [weak self] connection in
-                            defer { listener.newConnectionLimit += 1 }
                             await self?.receive(connection, bearer: bearer)
                         }
                     } catch {
@@ -101,19 +103,19 @@ final class LookToolServer {
     private var isActive: Bool { !stopped && !Task.isCancelled && ContinuousClock.now < deadline }
 
     private func receive(_ connection: NetworkConnection<TCP>, bearer: String) async {
+        guard isActive, connections < Self.maxConnections else { return }
+        connections += 1
+        defer { connections -= 1 }
+        let started = ContinuousClock.now
+        let expires = min(deadline, started.advanced(by: Self.requestTimeout))
         do {
-            let body = try await withThrowingTaskGroup(of: Data.self) { group in
-                group.addTask { try await Self.read(connection, bearer: bearer) }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(5))
-                    throw HTTPFailure(status: "408 Request Timeout")
-                }
-                defer { group.cancelAll() }
-                return try await group.next() ?? Data()
+            let header = try await Self.readBefore(min(expires, started.advanced(by: Self.headerTimeout))) {
+                try await Self.readHeader(connection, bearer: bearer)
             }
-            guard isActive else { return }
-            let result = try respond(body)
-            try await Self.send(connection, status: result == nil ? "202 Accepted" : "200 OK", body: result)
+            let body = try await Self.readBefore(expires) {
+                try await Self.readBody(connection, prefix: header.prefix, length: header.length)
+            }
+            try await respondWhileConnected(connection, body: body, expires: expires)
         } catch let error as HTTPFailure {
             try? await Self.send(connection, status: error.status, body: nil)
         } catch {
@@ -125,28 +127,74 @@ final class LookToolServer {
         let status: String
     }
 
-    nonisolated private static func read(_ connection: NetworkConnection<TCP>, bearer: String) async throws -> Data {
+    nonisolated private static func readBefore<Value: Sendable>(
+        _ deadline: ContinuousClock.Instant, _ read: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        try await withThrowingTaskGroup(of: Value.self) { group in
+            group.addTask(operation: read)
+            group.addTask {
+                try await ContinuousClock().sleep(until: deadline)
+                throw HTTPFailure(status: "408 Request Timeout")
+            }
+            defer { group.cancelAll() }
+            guard let value = try await group.next(), ContinuousClock.now < deadline else {
+                throw HTTPFailure(status: "408 Request Timeout")
+            }
+            return value
+        }
+    }
+
+    nonisolated private static func readHeader(
+        _ connection: NetworkConnection<TCP>, bearer: String
+    ) async throws -> (prefix: Data, length: Int) {
         var bytes = Data()
-        var bodyStart: Int?
-        var length = 0
         while true {
             let message = try await connection.receive(atLeast: 1, atMost: 8192)
+            guard !message.metadata.endOfStream else { throw CancellationError() }
             bytes.append(message.content)
-            if bodyStart == nil {
-                if let separator = bytes.range(of: Data("\r\n\r\n".utf8)) {
-                    guard separator.lowerBound <= maxHeaderBytes,
-                        let header = String(data: bytes[..<separator.lowerBound], encoding: .utf8)
-                    else { throw HTTPFailure(status: "400 Bad Request") }
-                    length = try contentLength(header, bearer: bearer)
-                    bodyStart = separator.upperBound
-                } else if bytes.count > maxHeaderBytes {
-                    throw HTTPFailure(status: "431 Request Header Fields Too Large")
-                }
+            if let separator = bytes.range(of: Data("\r\n\r\n".utf8)) {
+                guard separator.lowerBound <= maxHeaderBytes,
+                    let header = String(data: bytes[..<separator.lowerBound], encoding: .utf8)
+                else { throw HTTPFailure(status: "400 Bad Request") }
+                return (Data(bytes[separator.upperBound...]), try contentLength(header, bearer: bearer))
             }
-            if let bodyStart, bytes.count >= bodyStart + length {
-                return Data(bytes[bodyStart..<(bodyStart + length)])
+            guard bytes.count <= maxHeaderBytes else {
+                throw HTTPFailure(status: "431 Request Header Fields Too Large")
             }
-            if message.metadata.endOfStream { throw HTTPFailure(status: "400 Bad Request") }
+        }
+    }
+
+    nonisolated private static func readBody(
+        _ connection: NetworkConnection<TCP>, prefix: Data, length: Int
+    ) async throws -> Data {
+        var bytes = prefix
+        while bytes.count < length {
+            let message = try await connection.receive(atLeast: 1, atMost: min(8192, length - bytes.count))
+            guard !message.metadata.endOfStream else { throw CancellationError() }
+            bytes.append(message.content)
+        }
+        guard bytes.count == length else { throw HTTPFailure(status: "400 Bad Request") }
+        return bytes
+    }
+
+    private func respondWhileConnected(
+        _ connection: NetworkConnection<TCP>, body: Data, expires: ContinuousClock.Instant
+    ) async throws {
+        let peerClosed = Mutex(false)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            // Observe a queued TCP close, even if it arrived separately from the complete request.
+            group.addTask {
+                _ = try? await connection.receive(atLeast: 1, atMost: 1)
+                peerClosed.withLock { $0 = true }
+            }
+            defer { group.cancelAll() }
+            try await Task.sleep(for: .milliseconds(10))
+            let canRespond = {
+                ContinuousClock.now < expires && connection.state == .ready && !peerClosed.withLock { $0 }
+            }
+            guard isActive, canRespond() else { return }
+            let result = try respond(body, canDispatch: canRespond)
+            try await Self.send(connection, status: result == nil ? "202 Accepted" : "200 OK", body: result)
         }
     }
 
@@ -176,7 +224,7 @@ final class LookToolServer {
         return zip(candidate.utf8, secret.utf8).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
-    private func respond(_ body: Data) throws -> Data? {
+    private func respond(_ body: Data, canDispatch: () -> Bool) throws -> Data? {
         guard let request = JSONValue(data: body)?.objectValue,
             request["jsonrpc"] == .string("2.0"), let method = request["method"]?.stringValue
         else { throw HTTPFailure(status: "400 Bad Request") }
@@ -199,14 +247,14 @@ final class LookToolServer {
                 "inputSchema": Self.tool.inputSchema,
                 "annotations": .object(["readOnlyHint": .bool(false), "openWorldHint": .bool(false)]),
             ])])])
-        case "tools/call": response["result"] = call(params)
+        case "tools/call": response["result"] = call(params, canDispatch: canDispatch)
         default:
             response["error"] = .object(["code": .number(-32601), "message": .string("Unknown method.")])
         }
         return try JSONSerialization.data(withJSONObject: response.mapValues(\.jsonObject))
     }
 
-    private func call(_ params: [String: JSONValue]) -> JSONValue {
+    private func call(_ params: [String: JSONValue], canDispatch: () -> Bool) -> JSONValue {
         guard armed else { return result("The Look turn has not started.", error: true) }
         guard calls < LookTool.Bounds.standard.maxCalls else { return result("Tool call limit reached.", error: true) }
         calls += 1
@@ -215,7 +263,7 @@ final class LookToolServer {
         }
         do {
             let invocation = try Self.tool.validate(arguments: params["arguments"] ?? .null, now: Date())
-            guard case .copyText(let text) = invocation, let copied = performCopy(text) else {
+            guard case .copyText(let text) = invocation, let copied = performCopy(text, canDispatch: canDispatch) else {
                 return result("The Look turn has ended.", error: true)
             }
             copyReceipts.append(CopyReceipt(text: text, copied: copied))
@@ -225,9 +273,9 @@ final class LookToolServer {
         }
     }
 
-    private func performCopy(_ text: String) -> Bool? {
+    private func performCopy(_ text: String, canDispatch: () -> Bool) -> Bool? {
         cancelled.withLock { cancelled in
-            guard !cancelled, isActive else { return nil }
+            guard !cancelled, isActive, canDispatch() else { return nil }
             return copy(text)
         }
     }

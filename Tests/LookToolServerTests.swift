@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 @main
 @MainActor
@@ -8,6 +9,7 @@ struct LookToolServerTests {
     static func main() async throws {
         try await servesOnlyCopyWithTheTurnToken()
         try await elapsedDeadlineRefusesCopy()
+        try await idleAndClosedConnectionsCannotDispatch()
         if failures > 0 { exit(1) }
         print("LookToolServerTests passed")
     }
@@ -109,6 +111,37 @@ struct LookToolServerTests {
         let result = try? await client.request(Self.call("copy_text", arguments: #"{"text":"expired"}"#))
         expect(result == nil && !copied, "Expired turn does not dispatch even before listener teardown")
         expect(!server.consents(to: .init(handle: "look", tool: "copy_text")), "Expired turn cannot approve")
+    }
+
+    private static func idleAndClosedConnectionsCannotDispatch() async throws {
+        var copies: [String] = []
+        let server = LookToolServer(deadline: .now.advanced(by: .seconds(10))) { copies.append($0); return true }
+        defer { server.stop() }
+        guard case .url(let url, _, let token) = try await server.start().transport,
+            let portNumber = URL(string: url)?.port, let port = NWEndpoint.Port(rawValue: UInt16(portNumber))
+        else { fatalError("Expected TCP transport") }
+        server.arm()
+        func connect() -> NetworkConnection<TCP> {
+            NetworkConnection(to: .hostPort(host: .ipv4(.loopback), port: port)) { TCP() }
+        }
+        let idle = (0..<8).map { _ in connect() }
+        for connection in idle {
+            try await connection.send(Data("POST /mcp".utf8))
+        }
+        try await Task.sleep(for: .milliseconds(450))
+        let client = Client(url: URL(string: url)!, token: token)
+        defer { client.session.invalidateAndCancel() }
+        let copy = Self.call("copy_text", arguments: #"{"text":"live"}"#)
+        let reply = try await client.request(copy)
+        withExtendedLifetime(idle) {}
+        expect(!reply.isError && copies == ["live"], "Idle headers release capacity before the HTTP client times out")
+
+        let closed = connect()
+        let abandoned = Self.call("copy_text", arguments: #"{"text":"abandoned"}"#)
+        let wire = "POST /mcp HTTP/1.1\r\nAuthorization: \(token)\r\nContent-Length: \(abandoned.utf8.count)\r\n\r\n"
+        try await closed.send(Data((wire + abandoned).utf8), endOfStream: true)
+        _ = try? await closed.receive(atLeast: 1, atMost: 8192)
+        expect(copies == ["live"], "A complete request followed by a peer close does not copy")
     }
 
     private struct Client {
