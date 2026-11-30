@@ -436,6 +436,7 @@ final class AppCore {
             Task { await emojiIndex.load(languages: SystemLanguages.preferred) }
             currencyRates.start()
             packageInstallCoordinator.applyEnabled()
+            lookCoordinator.bind(to: palette)
             lookCoordinator.applyEnabled()
             updateChecker.onUpdateAvailable = { [weak self] in self?.updateCoordinator.offer($0) }
             updateCoordinator.applyAutomaticChecking()

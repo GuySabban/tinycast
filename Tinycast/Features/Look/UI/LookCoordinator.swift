@@ -104,6 +104,14 @@ final class LookCoordinator {
         }
     }
 
+    func bind(to palette: PaletteState) {
+        palette.onModeChanged = { [weak self] oldMode, newMode in
+            if oldMode == .look, newMode != .look {
+                self?.cancelAndReset()
+            }
+        }
+    }
+
     func start() {
         guard settings.isEnabled else { return }
         cancelTasksAndDropTurns()

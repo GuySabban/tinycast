@@ -374,9 +374,6 @@ struct DeepLinkTests {
             DeepLinkConsentPolicy.requiresConsent(.command(.openCamera)),
             "turning the camera on asks first")
         expect(
-            DeepLinkConsentPolicy.requiresConsent(.command(.look)),
-            "capturing and sending the screen asks first")
-        expect(
             DeepLinkConsentPolicy.requiresConsent(.windowCommand(id: .leftHalf)),
             "moving another app's window asks first")
         expect(

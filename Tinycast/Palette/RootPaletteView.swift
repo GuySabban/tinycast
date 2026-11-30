@@ -461,7 +461,7 @@ struct RootPaletteView: View {
                 land()
                 fileSearch.search(vm.query, filter: vm.fileSearchFilter)
             }
-            .onChange(of: vm.mode) { oldMode, _ in
+            .onChange(of: vm.mode) {
                 vm.clipboardFilter = .all
                 vm.fileSearchFilter = .all
                 vm.emojiCategoryFilter = .all
@@ -470,7 +470,6 @@ struct RootPaletteView: View {
                 land(restoringSelection: true)
                 searchFocused = !screen.hidesSearchField
                 if vm.mode != .uninstall { uninstall.cancel() }
-                if oldMode == .look, vm.mode != .look { core.lookCoordinator.cancelAndReset() }
                 // Entering with no query is the blank screen's own request for recents.
                 if vm.mode == .fileSearch {
                     fileSearch.search(vm.query, filter: vm.fileSearchFilter)
@@ -1599,9 +1598,6 @@ struct RootPaletteView: View {
         if vm.mode == .extensionCommand {
             core.extensionCoordinator.exitExtensionScreen()
             return
-        }
-        if vm.mode == .look {
-            core.lookCoordinator.cancelAndReset()
         }
         if !vm.pop() { core.paletteCoordinator.hidePalette() }
     }
