@@ -1056,6 +1056,8 @@ run StagedImageClipboardTests Tinycast/Features/Clipboard/Model/ClipboardStore.s
                              Tinycast/Platform/NotificationToken.swift Tinycast/Platform/PasteboardFiles.swift
 run LookTests              Tinycast/Features/Look/Model/*.swift \
                            Tinycast/Features/AI/Model/AITool.swift Tinycast/Features/AI/Model/JSONValue.swift
+run LookCodexEndpointTests Tinycast/Features/Look/Model/LookCodexEndpoint.swift \
+                           Tinycast/Features/AI/Model/JSONValue.swift
 run LookCaptureTests       Tinycast/Features/Look/Model/*.swift \
                            Tinycast/Features/Look/Service/ScreenCapturer.swift \
                            Tinycast/Features/Look/Service/ScreenRecordingPermission.swift \
