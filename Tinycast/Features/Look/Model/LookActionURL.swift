@@ -24,9 +24,10 @@ enum LookActionURL {
 
     /// Only http/https URLs with a host and no userinfo; userinfo enables look-alike phishing URLs.
     static func webURL(_ raw: String) -> URL? {
-        guard !raw.isEmpty, raw.count <= webURLLimit,
-            !raw.unicodeScalars.contains(where: { $0.properties.isWhitespace || isControl($0) }),
+        guard !raw.isEmpty, raw.unicodeScalars.count <= webURLLimit,
+            !raw.unicodeScalars.contains(where: isDisallowedURLScalar),
             let url = URL(string: raw),
+            url.absoluteString.unicodeScalars.count <= webURLLimit,
             let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
             let host = url.host(percentEncoded: false), !host.isEmpty,
             url.user() == nil, url.password() == nil
@@ -37,8 +38,10 @@ enum LookActionURL {
     /// Encodes every query value strictly so screen text cannot smuggle extra mailto headers.
     static func mailDraft(to recipients: [String], subject: String?, body: String?) -> URL? {
         guard recipients.allSatisfy(isValidEmail) else { return nil }
-        if let subject, subject.unicodeScalars.contains(where: isControl) { return nil }
-        if let body, body.unicodeScalars.contains("\u{0000}") { return nil }
+        if let subject, subject.unicodeScalars.contains(where: isDisallowedSingleLineScalar) { return nil }
+        if let body, body.unicodeScalars.contains(where: { $0 == "\u{0000}" || isBidiControl($0) }) {
+            return nil
+        }
         let nonEmptySubject = (subject?.isEmpty == false) ? subject : nil
         let nonEmptyBody = (body?.isEmpty == false) ? body : nil
         guard !recipients.isEmpty || nonEmptySubject != nil || nonEmptyBody != nil else { return nil }
@@ -59,23 +62,29 @@ enum LookActionURL {
         return URL(string: "mailto:" + path + query)
     }
 
-    /// Rejects whitespace, controls and URI/header delimiters so one recipient stays one address.
+    /// Strict ASCII address check so spoofed, homoglyph or delimiter-smuggled recipients are refused.
     static func isValidEmail(_ raw: String) -> Bool {
-        guard !raw.isEmpty, raw.count <= 254 else { return false }
-        guard !raw.unicodeScalars.contains(where: {
-            $0.properties.isWhitespace || isControl($0) || forbiddenEmailScalars.contains($0)
-        }) else { return false }
+        guard !raw.isEmpty, raw.utf8.count <= 254, raw.unicodeScalars.allSatisfy(\.isASCII) else {
+            return false
+        }
         let parts = raw.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2 else { return false }
         let local = parts[0]
         let domain = parts[1]
-        guard (1...64).contains(local.count), !local.hasPrefix("."), !local.hasSuffix("."),
-            !local.contains("..")
+        guard (1...64).contains(local.utf8.count),
+            !local.hasPrefix("."), !local.hasSuffix("."), !local.contains(".."),
+            local.utf8.allSatisfy(isEmailLocalByte)
         else { return false }
-        guard (3...253).contains(domain.count), domain.contains(".") else { return false }
+        guard (3...253).contains(domain.utf8.count) else { return false }
         let labels = domain.split(separator: ".", omittingEmptySubsequences: false)
-        return labels.allSatisfy {
-            (1...63).contains($0.count) && !$0.hasPrefix("-") && !$0.hasSuffix("-")
+        guard labels.count >= 2, let tld = labels.last, tld.utf8.count >= 2,
+            tld.utf8.allSatisfy(isASCIILetter)
+        else { return false }
+        return labels.allSatisfy { label in
+            guard (1...63).contains(label.utf8.count),
+                let first = label.utf8.first, let last = label.utf8.last
+            else { return false }
+            return isASCIIAlnum(first) && isASCIIAlnum(last) && label.utf8.allSatisfy(isDomainByte)
         }
     }
 
@@ -89,11 +98,42 @@ enum LookActionURL {
         return (trimmed.hasPrefix("+") ? "+" : "") + digits
     }
 
-    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.properties.generalCategory == .control
+    private static func isDisallowedURLScalar(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.isWhitespace || isDisallowedSingleLineScalar(scalar)
+    }
+
+    private static func isDisallowedSingleLineScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
+            true
+        default:
+            false
+        }
+    }
+
+    private static func isBidiControl(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: true
+        default: false
+        }
+    }
+
+    private static func isASCIILetter(_ byte: UInt8) -> Bool {
+        (65...90).contains(byte) || (97...122).contains(byte)
+    }
+
+    private static func isASCIIAlnum(_ byte: UInt8) -> Bool {
+        isASCIILetter(byte) || (48...57).contains(byte)
+    }
+
+    private static func isEmailLocalByte(_ byte: UInt8) -> Bool {
+        isASCIIAlnum(byte) || byte == 46 || byte == 95 || byte == 43 || byte == 45
+    }
+
+    private static func isDomainByte(_ byte: UInt8) -> Bool {
+        isASCIIAlnum(byte) || byte == 45
     }
 
     private static let separators: Set<Character> = [" ", "-", ".", "(", ")", "\u{00A0}"]
-    private static let forbiddenEmailScalars = CharacterSet(charactersIn: "<>()[]\\,;:\"?&#/%")
     private static let queryValueAllowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#?"))
 }

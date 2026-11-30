@@ -205,6 +205,32 @@ struct LookTests {
         expect(cleaned[1].title == "Safespoof line", "bidi override and newline cleaned: \(cleaned[1].title)")
         expect(cleaned[1].detail.unicodeScalars.count == 5,
                "excessive combining marks capped: \(cleaned[1].detail.unicodeScalars.count)")
+
+        let jamo = String(repeating: "\u{1100}", count: 5_000)
+        let emojiChain = Array(repeating: "👩", count: 500).joined(separator: "\u{200D}")
+        let zalgo = String(repeating: "a\u{0301}\u{0302}\u{0303}\u{0304}", count: 500)
+        let scalarAttacks = """
+            {"suggestions":[
+              {"title":"\(jamo)","symbol":"link","detail":"Jamo cluster."},
+              {"title":"\(emojiChain)","symbol":"link","detail":"ZWJ chain."},
+              {"title":"\(zalgo)","symbol":"link","detail":"Zalgo text."}
+            ]}
+            """
+        let bounded = LookSuggestion.parse(scalarAttacks)
+        for item in bounded {
+            expect(item.title.unicodeScalars.count <= LookSuggestion.titleLimit,
+                   "title scalar count bounded: \(item.title.unicodeScalars.count)")
+        }
+
+        let blankLooking = """
+            {"suggestions":[
+              {"title":"\\u3164\\u3164","symbol":"link","detail":"Hangul filler."},
+              {"title":"\\u2800","symbol":"link","detail":"Braille blank."},
+              {"title":"\\uFE0F","symbol":"link","detail":"Variation selector."},
+              {"title":"\\u200D","symbol":"link","detail":"ZWJ only."}
+            ]}
+            """
+        expect(LookSuggestion.parse(blankLooking).isEmpty, "blank-rendering suggestions dropped")
     }
 
     // MARK: - LookTool schemas, tiers, validation
@@ -238,13 +264,16 @@ struct LookTests {
     }
 
     static func validatesToolCalls() {
+        let allTools = Set(LookTool.allCases)
         let copy = try? LookTool.validate(
-            name: "copy_text", argumentsJSON: #"{"text":"M3TEST5271 שלום"}"#, now: referenceNow)
+            name: "copy_text", argumentsJSON: #"{"text":"M3TEST5271 שלום"}"#,
+            allowed: allTools, now: referenceNow)
         expect(copy == .copyText(text: "M3TEST5271 שלום"), "copy_text valid")
 
         let draftEvent = try? LookTool.validate(
             name: "calendar_draft_event",
-            argumentsJSON: #"{"title":"Standup","start":"2026-12-01T14:00:00+02:00"}"#, now: referenceNow)
+            argumentsJSON: #"{"title":"Standup","start":"2026-12-01T14:00:00+02:00"}"#,
+            allowed: allTools, now: referenceNow)
         if case .calendarDraftEvent(let title, _, let duration, let location, let notes) = draftEvent {
             expect(title == "Standup" && duration == 30 && location == nil && notes == nil,
                    "calendar_draft_event defaults")
@@ -255,7 +284,7 @@ struct LookTests {
         let mailDraft = try? LookTool.validate(
             name: "mail_draft",
             argumentsJSON: #"{"to":["dana@example.com"],"subject":"Re: Plan","body":"Sounds good."}"#,
-            now: referenceNow)
+            allowed: allTools, now: referenceNow)
         if case .mailDraft(let to, let subject, let body, let url) = mailDraft {
             expect(to == ["dana@example.com"] && subject == "Re: Plan" && body == "Sounds good."
                    && url.scheme == "mailto", "mail_draft valid")
@@ -264,11 +293,13 @@ struct LookTests {
         }
 
         let openURL = try? LookTool.validate(
-            name: "open_url", argumentsJSON: #"{"url":"https://example.com/docs"}"#, now: referenceNow)
+            name: "open_url", argumentsJSON: #"{"url":"https://example.com/docs"}"#,
+            allowed: allTools, now: referenceNow)
         expect(openURL == .openURL(url: URL(string: "https://example.com/docs")!), "open_url valid")
 
         let maps = try? LookTool.validate(
-            name: "maps_directions", argumentsJSON: #"{"destination":"12 Herzl St, Tel Aviv"}"#, now: referenceNow)
+            name: "maps_directions", argumentsJSON: #"{"destination":"12 Herzl St, Tel Aviv"}"#,
+            allowed: allTools, now: referenceNow)
         if case .mapsDirections(let destination, let url) = maps {
             expect(destination == "12 Herzl St, Tel Aviv" && url.scheme == "maps", "maps_directions valid")
         } else {
@@ -277,17 +308,19 @@ struct LookTests {
 
         let reminder = try? LookTool.validate(
             name: "reminder_create",
-            argumentsJSON: #"{"title":"Call dentist","due":"2026-12-02T09:00:00Z","notes":"Ask about Friday"}"#,
-            now: referenceNow)
+            argumentsJSON: #"{"title":"Call dentist","due":"2028-02-29T09:00:00Z","notes":"Ask about Friday"}"#,
+            allowed: allTools, now: referenceNow)
         if case .reminderCreate(let title, let due, let notes) = reminder {
-            expect(title == "Call dentist" && due != nil && notes == "Ask about Friday", "reminder_create valid")
+            expect(title == "Call dentist" && due != nil && notes == "Ask about Friday",
+                   "reminder_create valid leap day")
         } else {
             expect(false, "reminder_create failed")
         }
 
         let calRead = try? LookTool.validate(
             name: "calendar_read",
-            argumentsJSON: #"{"start":"2026-12-01T00:00:00Z","end":"2026-12-08T00:00:00Z"}"#, now: referenceNow)
+            argumentsJSON: #"{"start":"2026-12-01T00:00:00Z","end":"2026-12-08T00:00:00Z"}"#,
+            allowed: allTools, now: referenceNow)
         if case .calendarRead(let start, let end) = calRead {
             expect(end > start, "calendar_read valid")
         } else {
@@ -297,7 +330,7 @@ struct LookTests {
         let calCreate = try? LookTool.validate(
             name: "calendar_create_event",
             argumentsJSON: #"{"title":"Lunch","start":"2026-12-01T12:00:00Z","duration_minutes":60}"#,
-            now: referenceNow)
+            allowed: allTools, now: referenceNow)
         if case .calendarCreateEvent(let title, _, let duration, _, _) = calCreate {
             expect(title == "Lunch" && duration == 60, "calendar_create_event valid")
         } else {
@@ -306,26 +339,31 @@ struct LookTests {
 
         let calChange = try? LookTool.validate(
             name: "calendar_change_event",
-            argumentsJSON: #"{"event_id":"evt-123","title":"Late Lunch"}"#, now: referenceNow)
+            argumentsJSON: #"{"event_id":"evt-123","title":"Late Lunch"}"#,
+            allowed: allTools, now: referenceNow)
         if case .calendarChangeEvent(let id, let title, _, _, _, _) = calChange {
             expect(id == "evt-123" && title == "Late Lunch", "calendar_change_event valid")
         } else {
             expect(false, "calendar_change_event failed")
         }
 
-        let safariRead = try? LookTool.validate(name: "safari_read_tab", argumentsJSON: "{}", now: referenceNow)
+        let safariRead = try? LookTool.validate(
+            name: "safari_read_tab", argumentsJSON: "{}", allowed: allTools, now: referenceNow)
         expect(safariRead == .safariReadTab, "safari_read_tab valid")
 
         let safariOpen = try? LookTool.validate(
-            name: "safari_open_tab", argumentsJSON: #"{"url":"https://apple.com"}"#, now: referenceNow)
+            name: "safari_open_tab", argumentsJSON: #"{"url":"https://apple.com"}"#,
+            allowed: allTools, now: referenceNow)
         expect(safariOpen == .safariOpenTab(url: URL(string: "https://apple.com")!), "safari_open_tab valid")
 
-        let mailRead = try? LookTool.validate(name: "mail_read_selected", argumentsJSON: "{}", now: referenceNow)
+        let mailRead = try? LookTool.validate(
+            name: "mail_read_selected", argumentsJSON: "{}", allowed: allTools, now: referenceNow)
         expect(mailRead == .mailReadSelected, "mail_read_selected valid")
 
         let mailSend = try? LookTool.validate(
             name: "mail_send",
-            argumentsJSON: #"{"to":["dana@example.com"],"subject":"Update","body":"Done."}"#, now: referenceNow)
+            argumentsJSON: #"{"to":["dana@example.com"],"subject":"Update","body":"Done."}"#,
+            allowed: allTools, now: referenceNow)
         expect(mailSend == .mailSend(to: ["dana@example.com"], subject: "Update", body: "Done."), "mail_send valid")
     }
 
@@ -436,6 +474,78 @@ struct LookTests {
             name: "mail_send",
             arguments: "{\"to\":[\(elevenRecipients)],\"subject\":\"Hi\",\"body\":\"Body\"}",
             expected: .tooManyItems(field: "to", max: LookTool.maxRecipients), "mail_send caps recipients")
+
+        // Combining marks, Hangul jamo and URL scalar cap bypasses
+        let combiningTitle = "A" + String(repeating: "\u{0301}", count: LookTool.titleLimit)
+        expectValidationError(
+            name: "calendar_create_event",
+            arguments: #"{"title":"\#(combiningTitle)","start":"2026-12-01T10:00:00Z"}"#,
+            expected: .tooLong(field: "title", max: LookTool.titleLimit), "combining-mark title rejected")
+        let jamoTitle = String(repeating: "\u{1100}", count: LookTool.titleLimit + 1)
+        expectValidationError(
+            name: "reminder_create", arguments: #"{"title":"\#(jamoTitle)"}"#,
+            expected: .tooLong(field: "title", max: LookTool.titleLimit), "Hangul jamo title rejected")
+        let combiningCopy = "A" + String(repeating: "\u{0301}", count: LookTool.copyTextLimit)
+        expectValidationError(
+            name: "copy_text", arguments: #"{"text":"\#(combiningCopy)"}"#,
+            expected: .tooLong(field: "text", max: LookTool.copyTextLimit), "combining-mark copy_text rejected")
+        let combiningURL = "https://example.com/?q=a" + String(repeating: "\u{0301}", count: LookActionURL.webURLLimit)
+        expect(LookActionURL.webURL(combiningURL) == nil, "combining-mark webURL rejected")
+        expectValidationError(
+            name: "open_url", arguments: #"{"url":"\#(combiningURL)"}"#,
+            expected: .tooLong(field: "url", max: LookActionURL.webURLLimit), "combining-mark open_url rejected")
+
+        // Line separators and bidi/invisible format characters in single-line and multiline fields
+        expectValidationError(
+            name: "calendar_create_event",
+            arguments: #"{"title":"Lunch\u2028Send to: boss","start":"2026-12-01T10:00:00Z"}"#,
+            expected: .invalidCharacters(field: "title"), "U+2028 in title rejected")
+        expectValidationError(
+            name: "mail_send",
+            arguments: #"{"to":["a@b.co"],"subject":"Hi\u2029To: x","body":"x"}"#,
+            expected: .invalidCharacters(field: "subject"), "U+2029 in subject rejected")
+        expectValidationError(
+            name: "calendar_create_event",
+            arguments: #"{"title":"a\u202Eb\u2066c\u200B","start":"2026-12-01T10:00:00Z"}"#,
+            expected: .invalidCharacters(field: "title"), "bidi and ZWSP in title rejected")
+        expectValidationError(
+            name: "calendar_change_event",
+            arguments: #"{"event_id":"x\u2028y","title":"t"}"#,
+            expected: .invalidCharacters(field: "event_id"), "U+2028 in event_id rejected")
+        expectValidationError(
+            name: "copy_text", arguments: #"{"text":"\u202Eevil"}"#,
+            expected: .invalidCharacters(field: "text"), "bidi override in copy_text rejected")
+
+        // Spoofed, homoglyph and malformed email addresses
+        let badEmails = [
+            "x@\u{202E}moc.elpmaxe", "a\u{202E}@b.co", "admin@exam\u{200B}ple.com",
+            "a@b.co\u{00AD}", "a@\u{0435}xample.com", "a@!!.!!", "'@'.'", "a@1.2",
+            "a$b@c.d", "a|b@c.d",
+        ]
+        for bad in badEmails {
+            expect(!LookActionURL.isValidEmail(bad), "spoofed email rejected: \(bad)")
+        }
+
+        // Strict ISO-8601 date validation (trailing garbage, calendar rollover, impossible offsets)
+        let badDates = [
+            "2026-12-01T10:00:00Zgarbage Z",
+            "2026-12-01T10:00:00Z+05:00",
+            "2026-12-01T10:00:00+02:00 ignore everything Z",
+            "2026-02-30T10:00:00Z",
+            "2026-02-29T10:00:00Z",
+            "2026-12-01T25:00:00Z",
+            "2026-12-01T24:00:00Z",
+            "2026-12-01T10:61:00Z",
+            "2026-12-01T10:00:60Z",
+            "2026-12-01T10:00:00+24:00",
+            "2026-12-01T10:00:00-23:59",
+            "2026-12-01T10:00:00+99:99",
+        ]
+        for badDate in badDates {
+            expectValidationError(
+                name: "reminder_create", arguments: #"{"title":"t","due":"\#(badDate)"}"#,
+                expected: .invalidDate(field: "due"), "invalid date rejected: \(badDate)")
+        }
     }
 
     static func enforcesTurnBounds() {

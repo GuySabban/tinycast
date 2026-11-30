@@ -225,7 +225,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
 
     static func validate(
         name: String, argumentsJSON: String,
-        allowed: Set<LookTool> = Set(LookTool.allCases), now: Date
+        allowed: Set<LookTool>, now: Date
     ) throws(ValidationError) -> Invocation {
         guard let tool = LookTool(rawValue: name), allowed.contains(tool) else {
             throw .unknownTool(name)
@@ -238,7 +238,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
 
     static func validate(
         name: String, arguments: JSONValue,
-        allowed: Set<LookTool> = Set(LookTool.allCases), now: Date
+        allowed: Set<LookTool>, now: Date
     ) throws(ValidationError) -> Invocation {
         guard let tool = LookTool(rawValue: name), allowed.contains(tool) else {
             throw .unknownTool(name)
@@ -387,8 +387,8 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         _ field: String, value: JSONValue, max: Int
     ) throws(ValidationError) -> String {
         guard let text = value.stringValue else { throw .wrongType(field: field, expected: "string") }
-        guard text.count <= max else { throw .tooLong(field: field, max: max) }
-        guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+        guard text.unicodeScalars.count <= max else { throw .tooLong(field: field, max: max) }
+        guard !text.unicodeScalars.contains(where: Self.isDisallowedSingleLineScalar) else {
             throw .invalidCharacters(field: field)
         }
         return text.trimmingCharacters(in: .whitespaces)
@@ -427,16 +427,40 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         _ field: String, value: JSONValue, max: Int
     ) throws(ValidationError) -> String {
         guard let text = value.stringValue else { throw .wrongType(field: field, expected: "string") }
-        guard text.count <= max else { throw .tooLong(field: field, max: max) }
-        guard !text.unicodeScalars.contains(where: Self.isDisallowedMultilineControl) else {
+        guard text.unicodeScalars.count <= max else { throw .tooLong(field: field, max: max) }
+        guard !text.unicodeScalars.contains(where: Self.isDisallowedMultilineScalar) else {
             throw .invalidCharacters(field: field)
         }
         return text
     }
 
-    private static func isDisallowedMultilineControl(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.properties.generalCategory == .control
-            && scalar != "\n" && scalar != "\r" && scalar != "\t"
+    private static func isDisallowedSingleLineScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
+            true
+        default:
+            false
+        }
+    }
+
+    private static func isDisallowedMultilineScalar(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control:
+            scalar != "\n" && scalar != "\r" && scalar != "\t"
+        case .surrogate, .privateUse, .unassigned:
+            true
+        case .format:
+            isBidiControl(scalar)
+        default:
+            false
+        }
+    }
+
+    private static func isBidiControl(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: true
+        default: false
+        }
     }
 
     private func optionalInt(
@@ -453,7 +477,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
     private func requiredWebURL(_ field: String, in fields: [String: JSONValue]) throws(ValidationError) -> URL {
         guard let raw = fields[field] else { throw .missingField(field) }
         guard let text = raw.stringValue else { throw .wrongType(field: field, expected: "string") }
-        guard text.count <= LookActionURL.webURLLimit else {
+        guard text.unicodeScalars.count <= LookActionURL.webURLLimit else {
             throw .tooLong(field: field, max: LookActionURL.webURLLimit)
         }
         guard let url = LookActionURL.webURL(text) else { throw .invalidURL(field: field) }
@@ -502,37 +526,90 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
 
     private func parseDate(_ field: String, value: JSONValue, now: Date) throws(ValidationError) -> Date {
         guard let text = value.stringValue else { throw .wrongType(field: field, expected: "string") }
-        guard Self.hasExplicitTimezone(text), let date = Self.parseISO8601(text) else {
-            throw .invalidDate(field: field)
-        }
+        guard let date = Self.parseStrictISO8601(text) else { throw .invalidDate(field: field) }
         let earliest = now.addingTimeInterval(-Self.maxPastDateSeconds)
         let latest = now.addingTimeInterval(Self.maxFutureDateSeconds)
         guard date >= earliest, date <= latest else { throw .dateOutOfRange(field: field) }
         return date
     }
 
-    private static func hasExplicitTimezone(_ text: String) -> Bool {
-        if text.hasSuffix("Z") || text.hasSuffix("z") { return true }
-        guard text.count >= 6 else { return false }
-        let tail = text.suffix(6)
-        let sign = tail.first
-        let colon = tail[tail.index(tail.startIndex, offsetBy: 3)]
-        return (sign == "+" || sign == "-") && colon == ":"
-            && tail.dropFirst().prefix(2).allSatisfy(\.isASCII)
-            && tail.dropFirst().prefix(2).allSatisfy(\.isNumber)
-            && tail.suffix(2).allSatisfy(\.isASCII)
-            && tail.suffix(2).allSatisfy(\.isNumber)
-    }
+    /// Parses strict RFC 3339 timestamps (full string consumed, no calendar rollover, real offsets).
+    private static func parseStrictISO8601(_ text: String) -> Date? {
+        let bytes = Array(text.utf8)
+        guard bytes.count >= 20, bytes.count <= 35,
+            bytes[4] == 45, bytes[7] == 45, bytes[10] == 84,
+            bytes[13] == 58, bytes[16] == 58,
+            let year = asciiInt(bytes, 0..<4),
+            let month = asciiInt(bytes, 5..<7),
+            let day = asciiInt(bytes, 8..<10),
+            let hour = asciiInt(bytes, 11..<13),
+            let minute = asciiInt(bytes, 14..<16),
+            let second = asciiInt(bytes, 17..<19),
+            (1...12).contains(month),
+            (1...daysInMonth(year: year, month: month)).contains(day),
+            (0...23).contains(hour),
+            (0...59).contains(minute),
+            (0...59).contains(second)
+        else { return nil }
 
-    private static func parseISO8601(_ text: String) -> Date? {
-        for style in isoDateStyles {
-            if let date = try? style.parse(text) { return date }
+        var index = 19
+        var nanoseconds = 0
+        if index < bytes.count, bytes[index] == 46 {
+            index += 1
+            let fracStart = index
+            while index < bytes.count, (48...57).contains(bytes[index]) { index += 1 }
+            let fracCount = index - fracStart
+            guard (1...9).contains(fracCount), let frac = asciiInt(bytes, fracStart..<index) else {
+                return nil
+            }
+            var scale = 1
+            for _ in fracCount..<9 { scale *= 10 }
+            nanoseconds = frac * scale
         }
-        return nil
+
+        let offsetSeconds: Int
+        let remaining = bytes.count - index
+        if remaining == 1, bytes[index] == 90 || bytes[index] == 122 {
+            offsetSeconds = 0
+        } else if remaining == 6,
+            bytes[index] == 43 || bytes[index] == 45,
+            bytes[index + 3] == 58,
+            let offsetHours = asciiInt(bytes, (index + 1)..<(index + 3)),
+            let offsetMinutes = asciiInt(bytes, (index + 4)..<(index + 6)),
+            (0...14).contains(offsetHours), (0...59).contains(offsetMinutes)
+        {
+            let magnitude = offsetHours * 3_600 + offsetMinutes * 60
+            let signed = bytes[index] == 43 ? magnitude : -magnitude
+            guard (-12 * 3_600...14 * 3_600).contains(signed) else { return nil }
+            offsetSeconds = signed
+        } else {
+            return nil
+        }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        let components = DateComponents(
+            year: year, month: month, day: day,
+            hour: hour, minute: minute, second: second, nanosecond: nanoseconds)
+        guard let utcDate = calendar.date(from: components) else { return nil }
+        return utcDate.addingTimeInterval(TimeInterval(-offsetSeconds))
     }
 
-    private static let isoDateStyles: [Date.ISO8601FormatStyle] = [
-        Date.ISO8601FormatStyle(includingFractionalSeconds: true),
-        Date.ISO8601FormatStyle(),
-    ]
+    private static func asciiInt(_ bytes: [UInt8], _ range: Range<Int>) -> Int? {
+        var value = 0
+        for byte in bytes[range] {
+            guard (48...57).contains(byte) else { return nil }
+            value = value * 10 + Int(byte - 48)
+        }
+        return value
+    }
+
+    private static func daysInMonth(year: Int, month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: 31
+        case 4, 6, 9, 11: 30
+        case 2: (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28
+        default: 0
+        }
+    }
 }

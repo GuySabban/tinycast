@@ -80,7 +80,9 @@ enum LookPrompt {
         let request: String
         switch action {
         case .suggestion(let item):
-            request = "Chosen action: \(item.title)\nDetail: \(item.detail)"
+            let title = LookSuggestion.cleaned(item.title, limit: LookSuggestion.titleLimit)
+            let detail = LookSuggestion.cleaned(item.detail, limit: LookSuggestion.detailLimit)
+            request = "Chosen action: \(title)\nDetail: \(detail)"
         case .custom(let text):
             let cleaned = LookSuggestion.cleaned(text, limit: customActionLimit)
             let actionFence = fence(for: cleaned)

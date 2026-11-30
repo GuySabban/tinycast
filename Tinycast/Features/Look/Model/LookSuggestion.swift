@@ -6,7 +6,7 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
     static let titleLimit = 60
     static let detailLimit = 160
     static let marksPerCharacter = 4
-    static let scalarsPerCharacter = 16
+    private static let minScanBudget = 4_096
 
     static let allowedSymbols = [
         "doc.on.doc", "text.alignleft", "character.book.closed", "calendar",
@@ -67,45 +67,72 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
         return parsed
     }
 
-    /// Strips controls, bidi overrides and excess combining marks; collapses whitespace and caps length.
+    /// Strips controls, bidi overrides and excess combining marks; collapses whitespace and caps scalars.
     static func cleaned(_ text: String, limit: Int) -> String {
         guard limit > 0 else { return "" }
-        let budget = limit * scalarsPerCharacter
+        let scanBudget = max(limit * 64, minScanBudget)
         var scalars = String.UnicodeScalarView()
         var kept = 0
+        var scanned = 0
         var marks = 0
         var pendingSpace = false
+        var hasBaseScalar = false
         var cutShort = false
         for scalar in text.unicodeScalars {
-            guard kept < budget else {
+            guard scanned < scanBudget else {
                 cutShort = true
                 break
             }
+            scanned += 1
             if scalar.properties.isWhitespace {
                 pendingSpace = kept > 0
                 marks = 0
                 continue
             }
             guard isVisible(scalar) else { continue }
-            marks = isMark(scalar) ? marks + 1 : 0
+            let mark = isMark(scalar)
+            marks = mark ? marks + 1 : 0
             guard marks <= marksPerCharacter else { continue }
+            let needed = pendingSpace ? 2 : 1
+            guard kept + needed <= limit else {
+                cutShort = true
+                break
+            }
             if pendingSpace {
                 scalars.append(" ")
                 kept += 1
             }
             pendingSpace = false
+            if !mark && scalar != zeroWidthJoiner { hasBaseScalar = true }
             scalars.append(scalar)
             kept += 1
         }
+        guard hasBaseScalar else { return "" }
         let flat = String(scalars)
-        guard cutShort || flat.count > limit else { return flat }
-        let room = flat.count > limit ? limit - 1 : flat.count
-        let shortened = flat.prefix(room).trimmingCharacters(in: .whitespaces)
-        return String(shortened.prefix(limit - 1)) + "…"
+        guard cutShort || flat.count > limit || flat.unicodeScalars.count > limit else { return flat }
+        return truncatedWithEllipsis(flat, limit: limit)
     }
 
     private static let allowedSymbolSet = Set(allowedSymbols)
     private static let zeroWidthJoiner: Unicode.Scalar = "\u{200D}"
+    private static let variationSelector16: Unicode.Scalar = "\u{FE0F}"
+    private static let brailleBlank: Unicode.Scalar = "\u{2800}"
+
+    private static func truncatedWithEllipsis(_ text: String, limit: Int) -> String {
+        let maxPrefix = max(0, limit - 1)
+        var result = ""
+        var scalarCount = 0
+        var graphemeCount = 0
+        for character in text {
+            let charScalars = character.unicodeScalars.count
+            guard graphemeCount + 1 <= maxPrefix, scalarCount + charScalars <= maxPrefix else { break }
+            result.append(character)
+            graphemeCount += 1
+            scalarCount += charScalars
+        }
+        let trimmed = result.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "" : trimmed + "…"
+    }
 
     private static func unwrapSingleFence(_ text: String) -> String {
         guard text.hasPrefix("```"), text.hasSuffix("```"),
@@ -127,8 +154,12 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
     }
 
     private static func isVisible(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
-        case .control, .surrogate, .privateUse, .unassigned: false
+        if scalar == brailleBlank { return false }
+        if scalar.properties.isDefaultIgnorableCodePoint {
+            return scalar == zeroWidthJoiner || scalar == variationSelector16
+        }
+        return switch scalar.properties.generalCategory {
+        case .control, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: false
         case .format: scalar == zeroWidthJoiner
         default: true
         }
