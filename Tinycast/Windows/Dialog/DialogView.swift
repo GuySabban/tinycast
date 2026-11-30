@@ -24,6 +24,7 @@ struct DialogView: View {
     let request: DialogRequest
     let width: CGFloat
     var maxMessageHeight: CGFloat?
+    var readGate: DialogReadGate?
     let onChoose: (Int) -> Void
     @FocusState private var focusedAction: Int?
     @State private var tookFirstFocus = false
@@ -62,7 +63,8 @@ struct DialogView: View {
                         state: arguments, onSubmit: { onChoose(request.defaultIndex) })
                 case .clipboardText(let state): ClipboardEditField(state: state)
                 case .details(let caption, let rows):
-                    DialogDetailRows(caption: caption, rows: rows, maxHeight: maxMessageHeight)
+                    DialogDetailRows(
+                        caption: caption, rows: rows, maxHeight: maxMessageHeight, readGate: readGate)
                 case nil: EmptyView()
                 }
             }
@@ -115,7 +117,13 @@ struct DialogView: View {
                 onActivate: { onChoose(index) }
             )
             .focused($focusedAction, equals: index)
+            .disabled(holdsConfirm(index))
+            .opacity(holdsConfirm(index) ? 0.4 : 1)
         }
+    }
+
+    private func holdsConfirm(_ index: Int) -> Bool {
+        index == request.defaultIndex && readGate?.isHeld == true
     }
 
     /// Cancel leads a horizontal pair; a vertical choice keeps the caller's semantic order.

@@ -346,6 +346,7 @@ struct LookToolServerTests {
             canDraftCalendarEvent: { true },
             confirmChange: { _ in
                 dialogs += 1
+                guard dialogs == 1 else { return false }
                 firstOpenSignal.yield()
                 for await _ in release { break }
                 return true
@@ -363,19 +364,22 @@ struct LookToolServerTests {
         expect(firstResult?.isError == false && dialogs == 1 && guardedWrites == 1,
                "The first dialog still completes its one write")
 
+        var dismissedByDeadline = false
         let (timed, timedClient) = try await server(.init(
             copyText: { _ in true },
             canDraftCalendarEvent: { true },
             confirmChange: { _ in
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(2))
+                dismissedByDeadline = Task.isCancelled
                 return true
             },
             createCalendarEvent: { _, _, _, _, _ in guardedWrites += 1; return true }), deadline: .milliseconds(400))
         defer { timed.stop(); timedClient.session.invalidateAndCancel() }
         let clock = ContinuousClock.now
         let expired = try? await timedClient.request(Self.call("calendar_create_event", arguments: event))
+        try? await Task.sleep(for: .milliseconds(200))
         expect((expired?.isError ?? true) && guardedWrites == 1 && timed.receipts.isEmpty
-               && ContinuousClock.now - clock < .seconds(3),
+               && dismissedByDeadline && ContinuousClock.now - clock < .seconds(1.5),
                "The deadline dismisses a tier B dialog and its late approval writes nothing")
     }
 

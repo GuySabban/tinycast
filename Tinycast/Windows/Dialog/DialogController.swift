@@ -9,6 +9,7 @@ final class DialogController: NSObject, NSWindowDelegate {
     private var panel: DialogPanel?
     private var accessory: DialogAccessory?
     private var continuation: CheckedContinuation<Int, Never>?
+    private let readGate = DialogReadGate()
     private var activeRequestID: UUID?
     private var activeRequest: DialogRequest?
 
@@ -149,6 +150,7 @@ final class DialogController: NSObject, NSWindowDelegate {
                     case .cancel:
                         finish(request.cancelIndex)
                     case .confirm:
+                        guard !readGate.isHeld else { return }
                         finish(request.defaultIndex)
                     case .increment, .decrement:
                         // Keying the slider lands on the same values Volume Up/Down produce.
@@ -195,7 +197,11 @@ final class DialogController: NSObject, NSWindowDelegate {
     }
 
     private func dialogHostingView(request: DialogRequest, width: CGFloat) -> NSView {
-        let onChoose: (Int) -> Void = { [weak self] index in self?.finish(index) }
+        let onChoose: (Int) -> Void = { [weak self] index in
+            guard let self, index != request.defaultIndex || !readGate.isHeld else { return }
+            finish(index)
+        }
+        readGate.isHeld = false
         let full = hostingView(
             DialogView(request: request, width: width, onChoose: onChoose),
             width: width, minHeight: 0)
@@ -203,9 +209,11 @@ final class DialogController: NSObject, NSWindowDelegate {
         let maxDialogHeight = max(360, visibleHeight - 120)
         guard full.frame.height > maxDialogHeight else { return full }
         let maxMessageHeight = max(200, maxDialogHeight - 200)
+        if case .details = request.accessory { readGate.isHeld = true }
         return hostingView(
             DialogView(
-                request: request, width: width, maxMessageHeight: maxMessageHeight, onChoose: onChoose),
+                request: request, width: width, maxMessageHeight: maxMessageHeight, readGate: readGate,
+                onChoose: onChoose),
             width: width, minHeight: 0)
     }
 

@@ -450,12 +450,20 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
     /// Refuses text a dialog cannot show honestly: invisible characters and runs of blank padding.
     private func requireShowable(_ field: String, _ text: String?) throws(ValidationError) {
         var blanks = 0
+        var followsVisible = false
         for scalar in (text ?? "").unicodeScalars {
             if scalar.properties.generalCategory == .format || scalar == "\t" {
                 throw .invalidCharacters(field: field)
             }
+            // An invisible mark is kept only where it shapes the visible character right before it.
+            if scalar.properties.isDefaultIgnorableCodePoint {
+                guard followsVisible else { throw .invalidCharacters(field: field) }
+                followsVisible = false
+                continue
+            }
             let isBlank = scalar.properties.isWhitespace
                 || (!LookTextVisibility.isVisibleBase(scalar) && !Self.isMark(scalar))
+            followsVisible = !isBlank && !Self.isMark(scalar)
             blanks = isBlank && !CharacterSet.newlines.contains(scalar) ? blanks + 1 : 0
             if blanks > 1 { throw .invalidCharacters(field: field) }
         }

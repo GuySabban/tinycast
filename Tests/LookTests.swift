@@ -48,7 +48,10 @@ struct LookTests {
             expectValidationError(
                 name: tool, arguments: prefix + #""notes":\#(json(String(repeating: "n", count: 501)))}"#,
                 expected: .tooLong(field: "notes", max: 500), "\(tool) notes are capped at what the dialog fits")
-            for invisible in ["a\u{200B}b", "a\u{200D}b", "a\u{E0041}b", "a\tb", "a  b", "a\u{A0}\u{A0}b"] {
+            let marks = ["\u{34F}", "\u{FE00}", "\u{E0100}", "\u{180B}", "\u{17B4}"].flatMap {
+                ["a" + String(repeating: $0, count: 100) + "b", "a" + String(repeating: " " + $0, count: 100) + "b"]
+            }
+            for invisible in ["a\u{200B}b", "a\u{200D}b", "a\u{E0041}b", "a\tb", "a  b", "a\u{A0}\u{A0}b"] + marks {
                 expectValidationError(
                     name: tool, arguments: prefix + #""notes":\#(json(invisible))}"#,
                     expected: .invalidCharacters(field: "notes"), "\(tool) notes refuse \(invisible.debugDescription)")
@@ -75,6 +78,17 @@ struct LookTests {
             name: "calendar_draft_event", argumentsJSON: #"{"title":"A  B",\#(start)}"#,
             allowed: Set(LookTool.allCases), now: referenceNow)
         expect(draft != nil, "tier A titles are not made stricter")
+        for field in ["title", "location"] {
+            let padded = "a" + String(repeating: "\u{34F}", count: 100) + "b"
+            let other = field == "title" ? "" : #""title":"T","#
+            expectValidationError(
+                name: "calendar_create_event", arguments: #"{\#(other)"\#(field)":\#(json(padded)),\#(start)}"#,
+                expected: .invalidCharacters(field: field), "event \(field) refuses a run of invisible marks")
+        }
+        let heart = try? LookTool.validate(
+            name: "reminder_create", argumentsJSON: #"{"title":"Call ❤️ Dana"}"#,
+            allowed: Set(LookTool.allCases), now: referenceNow)
+        expect(heart != nil, "one variation selector after an emoji is still accepted")
     }
 
     static func main() {

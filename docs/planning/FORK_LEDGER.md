@@ -116,7 +116,8 @@ about 16 lines, with no restructuring. `Scripts/run-tests.sh` compiles the new
 `LookConfirmation.swift` into the Look harness source list. `Localizable.xcstrings` gained 16 strings.
 The dialog gained read-only detail rows, additively: a `details` case on `DialogAccessory` and
 `hasControl` in `DialogRequest.swift`, a `confirm(title:caption:details:…)` and a width case in
-`DialogController.swift`, two lines in `DialogView.swift`, and the new fork-owned
+`DialogController.swift`, a read gate that holds ↵ and the confirm button while scrolling `details` rows are unread
+(`DialogController.swift`, `DialogView.swift`; other accessories never set it), and the new fork-owned
 `Tinycast/Windows/Dialog/DialogDetailRows.swift`. The Reminders permission text in `Info.plist` and
 `InfoPlist.xcstrings` now also names Look.
 Everything else is in fork-owned files under `Tinycast/Features/Look/` and `Tests/Look*`.
