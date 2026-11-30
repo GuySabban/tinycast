@@ -49,6 +49,7 @@ final class AppCore {
     let currencyRates = CurrencyRateStore()
     let packageInstallSettings = PackageInstallSettingsStore()
     let webSearchSettings = WebSearchSettingsStore()
+    let lookSettings = LookSettingsStore()
     let caskIndex = CaskIndexStore(cacheURL: AppPaths.caches().appending(path: "cask-index.json"))
     let regionNumberFormat = RegionNumberFormatMonitor()
     let calendarStore = CalendarStore()
@@ -260,6 +261,58 @@ final class AppCore {
     @ObservationIgnored private(set) lazy var quickAICoordinator = QuickAICoordinator(
         chats: aiChats, settings: settings, palette: palette,
         paletteCoordinator: paletteCoordinator, core: self)
+    @ObservationIgnored private(set) lazy var lookCoordinator = LookCoordinator(
+        settings: lookSettings,
+        resolveCodex: { [unowned self] in
+            let connection: LookCodexReadiness.Snapshot.Connection =
+                switch self.chatGPTSubscription.phase {
+                case .idle, .starting: .starting
+                case .signedOut: .signedOut
+                case .unavailable: .notInstalled
+                case .failed(let message): .failed(message)
+                case .connected: .connected
+                }
+            let preferred: String? =
+                if case .codex(let id, _) = self.aiSettings.defaultModel { id } else { nil }
+            return LookCodexReadiness.resolve(
+                LookCodexReadiness.Snapshot(
+                    aiEnabled: self.settings.aiEnabled,
+                    codexEnabled: self.aiSettings.enabledInstalledProviders.contains(.codex),
+                    connection: connection,
+                    models: self.chatGPTSubscription.models.map {
+                        .init(id: $0.id, isDefault: $0.isDefault)
+                    },
+                    preferredModelID: preferred))
+        },
+        refreshCodex: { [unowned self] in self.chatGPTSubscription.refresh() },
+        codexLaunch: { [unowned self] in self.aiSettings.launch(for: .codex) },
+        confirmNotice: { [unowned self] in
+            await self.confirm(
+                title: String(localized: "Send screen to OpenAI?"),
+                message: String(
+                    localized: """
+                        Look captures the entire display under the pointer — including passwords, \
+                        messages, or banking pages if visible — and sends it to OpenAI through \
+                        your ChatGPT sign-in in Codex on every Look.
+                        """),
+                symbol: "text.viewfinder", confirmTitle: String(localized: "Continue"),
+                tone: .neutral, confirmRole: .standard)
+        },
+        readContext: { [unowned self] in
+            LookCoordinator.currentContext(targetApp: self.paletteCoordinator.targetApp)
+        },
+        openLookScreen: { [unowned self] in self.paletteCoordinator.showPalette(mode: .look) },
+        closeLookScreen: { [unowned self] in
+            if self.paletteCoordinator.isShowing(.look) { self.paletteCoordinator.hidePalette() }
+        },
+        openAISettings: { [unowned self] in
+            if self.paletteCoordinator.isVisible { self.paletteCoordinator.hidePalette(restoreFocus: false) }
+            self.settingsCoordinator.showSettings(tab: .ai)
+        },
+        relaunchApp: { [unowned self] in self.relaunch() },
+        syncCommandVisibility: { [unowned self] enabled in
+            self.appIndex.setCommandsVisible([.look], enabled && self.settings.aiEnabled)
+        })
     @ObservationIgnored private(set) lazy var deepLinkCoordinator = DeepLinkCoordinator(
         scheme: AppURLScheme.current, settings: settings, hotKeys: hotKeys,
         paletteCoordinator: paletteCoordinator, settingsCoordinator: settingsCoordinator,
@@ -376,6 +429,7 @@ final class AppCore {
             Task { await emojiIndex.load(languages: SystemLanguages.preferred) }
             currencyRates.start()
             packageInstallCoordinator.applyEnabled()
+            lookCoordinator.applyEnabled()
             updateChecker.onUpdateAvailable = { [weak self] in self?.updateCoordinator.offer($0) }
             updateCoordinator.applyAutomaticChecking()
             supportReminders.onDue = { [weak self] in self?.supportCoordinator.presentIfDue() }
@@ -837,6 +891,7 @@ final class AppCore {
             { _ = $0.notesShowsInMenuBar }, reproject: { $0.notesCoordinator.applyMenuBarItem() })
         track({ _ = $0.aiEnabled }, reproject: { $0.aiChatCoordinator.applyEnabled() })
         track({ _ = $0.aiEnabled }, reproject: { $0.planUsageCoordinator.applyEnabled() })
+        track({ _ = $0.aiEnabled }, reproject: { $0.lookCoordinator.applyEnabled() })
         track(
             aiSettings, { _ = $0.usageMenuBarEnabled },
             reproject: { $0.planUsageCoordinator.applyEnabled() })

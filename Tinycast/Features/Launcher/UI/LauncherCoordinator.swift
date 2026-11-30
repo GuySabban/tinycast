@@ -170,6 +170,8 @@ final class LauncherCoordinator {
         case .aiChat:
             dismissPalette()
             core.aiChatCoordinator.toggleWindow()
+        case .look:
+            core.lookCoordinator.start()
         case .fixGrammar:
             core.quickActionCoordinator.run(.fixGrammar)
         case .rewrite:

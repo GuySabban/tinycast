@@ -1083,6 +1083,25 @@ run LookTurnsTests         Tinycast/Features/Look/Model/*.swift \
                            Tinycast/Platform/Images/ImageDerivative.swift Tinycast/Platform/PasteboardFiles.swift \
                            Tinycast/Platform/AppPaths.swift Tinycast/Platform/NotificationToken.swift \
                            Tinycast/Platform/ExecutableLocator.swift Tinycast/Platform/ProcessExit.swift
+run LookCoordinatorTests   Tinycast/Features/Look/Model/*.swift \
+                           Tinycast/Features/Look/Service/*.swift \
+                           Tinycast/Features/Look/Settings/LookSettingsStore.swift \
+                           Tinycast/Features/Look/UI/LookCoordinator.swift \
+                           Tinycast/Features/AI/Model/*.swift Tinycast/Features/AI/Service/AIProvider.swift \
+                           Tinycast/Features/AI/Service/ChatGPTSubscriptionManager.swift \
+                           Tinycast/Features/AI/Service/CodexAppServerClient.swift \
+                           Tinycast/Features/AI/Service/CodexTurnRunner.swift Tinycast/Features/AI/Service/InstalledAIProbe.swift \
+                           Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
+                           Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \
+                           Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
+                           Tinycast/Features/Clipboard/Model/ColorValue.swift \
+                           Tinycast/Features/Clipboard/Model/ColorFormat.swift \
+                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift \
+                           Tinycast/Features/Clipboard/Service/ClipboardManager.swift Tinycast/Features/Clipboard/Service/Paster.swift \
+                           Tinycast/Platform/Images/ImageDerivative.swift Tinycast/Platform/PasteboardFiles.swift \
+                           Tinycast/Platform/AppPaths.swift Tinycast/Platform/NotificationToken.swift \
+                           Tinycast/Platform/ExecutableLocator.swift Tinycast/Platform/ProcessExit.swift \
+                           Tinycast/Platform/FrontmostApp.swift
 
 if [ "$emit_db" -eq 0 ] && { [ -z "$only" ] || [ "$only" = "LookToolSpikeTests" ]; }; then
     node --test Scripts/fork/look-tool-spike/probe.test.mjs || exit 1

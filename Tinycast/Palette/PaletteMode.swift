@@ -4,6 +4,7 @@ enum PaletteMode: String, CaseIterable, Identifiable {
     case launcher
     case clipboard
     case ai
+    case look
     case aiHistory
     case calculatorHistory
     case emoji
@@ -39,6 +40,7 @@ enum PaletteMode: String, CaseIterable, Identifiable {
         case .launcher: return "magnifyingglass"
         case .clipboard: return "doc.on.doc"
         case .ai: return "sparkles"
+        case .look: return "text.viewfinder"
         case .aiHistory: return "clock.arrow.circlepath"
         case .calculatorHistory: return "plus.forwardslash.minus"
         case .emoji: return "face.smiling"
@@ -63,6 +65,7 @@ enum PaletteMode: String, CaseIterable, Identifiable {
         case .launcher: return String(localized: "Search for apps and commands…")
         case .clipboard: return String(localized: "Type to filter entries…")
         case .ai: return String(localized: "Ask anything…")
+        case .look: return String(localized: "Write your own action…")
         case .aiHistory: return String(localized: "Search chats…")
         case .calculatorHistory:
             return String(localized: "Do math, convert units, or search your past calculations…")

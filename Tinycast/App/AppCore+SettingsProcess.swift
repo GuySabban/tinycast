@@ -66,9 +66,11 @@ extension AppCore {
         if ProcessRole.current == .main {
             packageInstallCoordinator.reloadSettings()
             webSearchCoordinator.reloadSettings()
+            lookCoordinator.reloadSettings()
         } else {
             packageInstallSettings.reload()
             webSearchSettings.reload()
+            lookSettings.reload()
         }
         hotKeys.reloadBindings()
     }

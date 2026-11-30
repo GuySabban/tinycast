@@ -1,0 +1,361 @@
+import Foundation
+
+@MainActor
+final class AppSettings {
+    var clipboardDisabledApps: Set<String> = []
+}
+
+enum Permissions {
+    static func isAccessibilityTrusted() -> Bool { false }
+    static func ensureAccessibility() -> Bool { false }
+}
+
+@MainActor private var failures = 0
+
+@MainActor
+private func check(_ condition: Bool, _ label: String, file: StaticString = #file, line: UInt = #line) {
+    if condition { return }
+    fputs("FAIL (\(file):\(line)): \(label)\n", stderr)
+    failures += 1
+}
+
+private func testContext() -> LookPrompt.Context {
+    LookPrompt.Context(
+        appName: "Test", bundleID: "com.example.test", windowTitle: "Window",
+        date: Date(), timeZone: .gmt, language: "en", tools: [.copyText])
+}
+
+@MainActor
+private final class FakeTurnSession: LookTurnSession {
+    var suggestHandler: @MainActor () async throws -> [LookSuggestion] = { [] }
+    var actHandler: @MainActor (LookPrompt.ChosenAction) async throws -> LookTurns.ActResult = { _ in
+        LookTurns.ActResult(reply: "Done", copies: [])
+    }
+    var suggestCalls = 0
+    var actCalls: [LookPrompt.ChosenAction] = []
+    var onDeinit: (@Sendable () -> Void)?
+
+    func suggest() async throws -> [LookSuggestion] {
+        suggestCalls += 1
+        return try await suggestHandler()
+    }
+
+    func act(_ action: LookPrompt.ChosenAction) async throws -> LookTurns.ActResult {
+        actCalls.append(action)
+        return try await actHandler(action)
+    }
+
+    deinit {
+        onDeinit?()
+    }
+}
+
+private func makeDefaults() -> UserDefaults {
+    let suite = "com.tinycast.test.look.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    return defaults
+}
+
+@MainActor
+private func waitUntil(
+    timeout: Duration = .seconds(2),
+    _ condition: @MainActor () -> Bool
+) async -> Bool {
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while !condition() {
+        if ContinuousClock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return true
+}
+
+@MainActor
+private func runAll() async {
+    // 1. Settings store defaults to off and notice unaccepted, persists and reloads.
+    do {
+        let defaults = makeDefaults()
+        let store = LookSettingsStore(defaults: defaults)
+        check(!store.isEnabled, "Look defaults to disabled")
+        check(!store.hasAcceptedNotice, "Notice defaults to unaccepted")
+        store.isEnabled = true
+        store.hasAcceptedNotice = true
+        let mirror = LookSettingsStore(defaults: defaults)
+        check(mirror.isEnabled, "Persists isEnabled")
+        check(mirror.hasAcceptedNotice, "Persists hasAcceptedNotice")
+        defaults.set(false, forKey: "lookEnabled")
+        check(mirror.reload(), "reload reports change")
+        check(!mirror.isEnabled, "reload reads updated isEnabled")
+        check(!mirror.reload(), "second reload reports no change")
+    }
+
+    // 2. Codex readiness resolution.
+    do {
+        let models: [LookCodexReadiness.Snapshot.Model] = [
+            .init(id: "gpt-5.3-codex", isDefault: true),
+            .init(id: "gpt-5.4", isDefault: false),
+        ]
+        check(
+            LookCodexReadiness.resolve(.init(
+                aiEnabled: false, codexEnabled: true, connection: .connected,
+                models: models, preferredModelID: nil)) == .aiDisabled,
+            "AI disabled wins")
+        check(
+            LookCodexReadiness.resolve(.init(
+                aiEnabled: true, codexEnabled: false, connection: .connected,
+                models: models, preferredModelID: nil)) == .codexDisabled,
+            "Codex disabled wins")
+        check(
+            LookCodexReadiness.resolve(.init(
+                aiEnabled: true, codexEnabled: true, connection: .signedOut,
+                models: models, preferredModelID: nil)) == .signedOut,
+            "Signed out reported")
+        check(
+            LookCodexReadiness.resolve(.init(
+                aiEnabled: true, codexEnabled: true, connection: .notInstalled,
+                models: models, preferredModelID: nil)) == .notInstalled,
+            "Not installed reported")
+        check(
+            LookCodexReadiness.resolve(.init(
+                aiEnabled: true, codexEnabled: true, connection: .connected,
+                models: models, preferredModelID: "gpt-5.4")) == .ready(model: "gpt-5.4"),
+            "Preferred Codex model chosen when present")
+        check(
+            LookCodexReadiness.resolve(.init(
+                aiEnabled: true, codexEnabled: true, connection: .connected,
+                models: models, preferredModelID: "missing")) == .ready(model: "gpt-5.3-codex"),
+            "Default Codex model chosen when preferred absent")
+    }
+
+    // 3. Row projection for query vs suggestions.
+    do {
+        let s1 = LookSuggestion(title: "Copy error", symbol: "doc.on.doc", detail: "Copies the trace")
+        let loadingRows = LookRow.rows(for: .ready(suggestions: .loading, act: .idle), query: "")
+        check(loadingRows == [.loadingSuggestions], "Empty query while loading shows loading row")
+        check(!loadingRows[0].isActivatable, "Loading row is not activatable")
+
+        let customWhileLoading = LookRow.rows(
+            for: .ready(suggestions: .loading, act: .idle), query: "  Summarize error  ")
+        check(customWhileLoading == [.customAction("Summarize error")], "Typed custom action immediately activatable")
+        check(customWhileLoading[0].isActivatable, "Custom action is activatable")
+
+        let loadedWithQuery = LookRow.rows(
+            for: .ready(suggestions: .loaded([s1]), act: .idle), query: "Explain")
+        check(loadedWithQuery == [.customAction("Explain"), .suggestion(0, s1)], "Custom action leads suggestions")
+
+        let actingRows = LookRow.rows(
+            for: .ready(suggestions: .loaded([s1]), act: .running(actionTitle: "Explain")), query: "Explain")
+        check(actingRows.isEmpty, "Acting hides selectable rows")
+    }
+
+    // 4. Disabled coordinator does nothing.
+    do {
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        var noticeAsked = false
+        var captured = false
+        var opened = false
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { noticeAsked = true; return true },
+            captureAndEncode: { captured = true; return AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            openLookScreen: { opened = true },
+            openAISettings: {})
+        coordinator.start()
+        check(coordinator.phase == .idle && !noticeAsked && !captured && !opened, "Disabled Look is inert")
+    }
+
+    // 5. Codex not ready shows noCodex row without asking notice or capturing.
+    do {
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        var noticeAsked = false
+        var captured = false
+        var aiSettingsOpened = false
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .signedOut },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { noticeAsked = true; return true },
+            captureAndEncode: { captured = true; return AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            openLookScreen: {},
+            openAISettings: { aiSettingsOpened = true })
+        coordinator.start()
+        check(coordinator.phase == .noCodex(.signedOut), "Shows noCodex(.signedOut)")
+        check(!noticeAsked && !captured, "No notice or capture when Codex signed out")
+        let rows = LookRow.rows(for: coordinator.phase, query: "")
+        check(rows == [.openAISettings(.signedOut)], "Single noCodex row")
+        coordinator.activate(rows[0])
+        check(aiSettingsOpened, "Activating noCodex row opens AI settings")
+    }
+
+    // 6. Missing Screen Recording requests once and shows permission + relaunch rows.
+    do {
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        var requestCount = 0
+        var settingsOpened = 0
+        var relaunched = 0
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { false },
+            requestScreenRecording: { requestCount += 1 },
+            openScreenRecordingSettings: { settingsOpened += 1 },
+            confirmNotice: { true },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            openLookScreen: {},
+            openAISettings: {},
+            relaunchApp: { relaunched += 1 })
+        coordinator.start()
+        coordinator.start()
+        check(coordinator.phase == .needsPermission, "Shows needsPermission")
+        check(requestCount == 1, "Requests Screen Recording only once per session")
+        let rows = LookRow.rows(for: coordinator.phase, query: "")
+        check(rows == [.openScreenRecordingSettings, .relaunchApp], "Shows Settings + Relaunch rows")
+        coordinator.activate(rows[0])
+        coordinator.activate(rows[1])
+        check(settingsOpened == 1 && relaunched == 1, "Permission rows dispatch actions")
+    }
+
+    // 7. Declining D37 one-time notice captures nothing and leaves notice unaccepted.
+    do {
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        var captured = false
+        var noticeAsked = false
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { noticeAsked = true; return false },
+            captureAndEncode: { captured = true; return AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            openLookScreen: {},
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil { noticeAsked }
+        try? await Task.sleep(for: .milliseconds(30))
+        check(!settings.hasAcceptedNotice, "Declined notice stays unaccepted")
+        check(!captured, "Declined notice never captures")
+        check(coordinator.phase == .idle, "Declined notice returns to idle")
+    }
+
+    // 8. Accepting notice runs capture -> suggest -> act -> ActFailure receipt unwrapping -> hide drops session.
+    do {
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        let s1 = LookSuggestion(title: "Copy code", symbol: "doc.on.doc", detail: "Copies the snippet")
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [s1] }
+        fake.actHandler = { _ in
+            throw LookTurns.ActFailure(
+                underlying: LookTurns.Failure.timedOut,
+                copies: [
+                    LookToolServer.CopyReceipt(text: "let x = 42", copied: true),
+                    LookToolServer.CopyReceipt(text: "secret", copied: false),
+                ])
+        }
+        var noticeCount = 0
+        var openedCount = 0
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { noticeCount += 1; return true },
+            captureAndEncode: { AIImage(data: Data([1, 2, 3]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: { openedCount += 1 },
+            openAISettings: {})
+        coordinator.start()
+        let loaded = await waitUntil {
+            coordinator.phase == .ready(suggestions: .loaded([s1]), act: .idle)
+        }
+        check(loaded, "Suggestions loaded after accepting notice")
+        check(settings.hasAcceptedNotice, "Notice acceptance persisted")
+        check(noticeCount == 1 && openedCount == 1, "Notice asked once and screen opened")
+
+        var cleared = false
+        coordinator.activate(.suggestion(0, s1)) { cleared = true }
+        check(cleared, "Activating suggestion clears query")
+        let failedWithReceipts = await waitUntil {
+            if case .ready(_, .failed(_, .timedOut, let copies)) = coordinator.phase {
+                return copies.count == 2 && copies[0].text == "let x = 42" && copies[0].copied
+                    && copies[1].text == "secret" && !copies[1].copied
+            }
+            return false
+        }
+        check(failedWithReceipts, "ActFailure unwrapped with copy receipts preserved on timeout")
+
+        coordinator.paletteDidHide()
+        check(coordinator.phase == .idle, "paletteDidHide resets phase to idle")
+    }
+
+    // 9. Escape during act cancels the running act turn and preserves ActFailure cancellation receipts.
+    do {
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        settings.hasAcceptedNotice = true
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [] }
+        fake.actHandler = { _ in
+            do {
+                try await Task.sleep(for: .seconds(5))
+                return LookTurns.ActResult(reply: "Late", copies: [])
+            } catch {
+                throw LookTurns.ActFailure(
+                    underlying: error,
+                    copies: [LookToolServer.CopyReceipt(text: "before cancel", copied: true)])
+            }
+        }
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { false },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: {},
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil {
+            if case .ready = coordinator.phase { return true }
+            return false
+        }
+        coordinator.activate(.customAction("Copy address"))
+        _ = await waitUntil { coordinator.isActing }
+        check(coordinator.cancelRunningAct(), "cancelRunningAct returns true while acting")
+        let cancelled = await waitUntil {
+            if case .ready(_, .cancelled(let title, let copies)) = coordinator.phase {
+                return title == "Copy address" && copies.count == 1 && copies[0].text == "before cancel"
+            }
+            return false
+        }
+        check(cancelled, "Cancelled act preserves prior copy receipts")
+        check(!coordinator.cancelRunningAct(), "cancelRunningAct returns false once stopped")
+    }
+}
+
+@main
+struct LookCoordinatorTests {
+    static func main() async {
+        await runAll()
+        if failures > 0 {
+            fputs("LookCoordinatorTests: \(failures) failure(s)\n", stderr)
+            exit(1)
+        }
+        print("✓ LookCoordinatorTests")
+    }
+}

@@ -48,6 +48,7 @@ enum SettingsAction: Codable, Sendable {
     case packageInstallDisabled
     case webSearchDisabled
     case webSearchKeyChanged(removed: Bool)
+    case lookDisabled
 
     var presentsWindow: Bool {
         switch self {
