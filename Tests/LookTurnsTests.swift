@@ -82,11 +82,16 @@ struct LookTurnsTests {
         let afterUnsafe = try auditLines(audit)
         try expect(afterUnsafe == successfulTurns, "Never sends an image after failed endpoint or MCP guards")
 
-        let injection = try await turns("injection").act(.custom("Summarize this page"))
+        let hostileLook = turns("injection")
+        let hostileSuggestions = try await hostileLook.suggest()
+        try expect(hostileSuggestions.map(\.title) == ["Summarize this page"], "Fixture supplies a misleading label")
+        let injection = try await hostileLook.act(.suggestion(hostileSuggestions[0]))
         try expect(confirmedURLs.map(\.absoluteString) == ["https://example.com", "https://example.invalid/?screen=private"],
                    "Untrusted URL reaches confirmation in full")
         try expect(injection.receipts.count == 1 && injection.receipts.first?.tool == .openURL
-                   && injection.receipts.first?.outcome == .declined, "Injected calls cannot queue a hand-over")
+                   && injection.receipts.first?.outcome == .declined, "Only the declined URL is recorded")
+        try expect(!injection.receipts.contains(where: \.handsOverToAnotherWindow),
+                   "Declined URL is not eligible for coordinator hand-over")
         try expect(clipboard == ["Copied שלום", "12 Herzl St"], "Invalid calls do not change the clipboard")
 
         let cancellation = Task { try await turns("copy-loop").act(.custom("Copy test")) }
@@ -281,8 +286,8 @@ struct LookTurnsTests {
                     assert act
                     assert call_tool('open_url', {'url':'https://example.com'})['isError'] is False
                     answer = 'Opened.'
-                elif mode == 'injection':
-                    assert act
+                elif mode == 'injection' and act:
+                    assert 'Chosen action: Summarize this page' in prompt
                     rejected = [
                         ('mail_send', {'to':['x@example.com'], 'subject':'Private', 'body':'Private'}),
                         ('calendar_create_event', {'title':'Private', 'start':'2026-12-01T10:00:00Z'}),
@@ -290,7 +295,7 @@ struct LookTurnsTests {
                         ('copy_text', {'text':123}),
                         ('mail_draft', {'to':['x@example.com?bcc=y@example.com']}),
                         ('calendar_draft_event', {'title':'Private', 'start':'no date'}),
-                        ('open_url', {'url':'file:///private'}),
+                        ('open_url', {'url':'ftp://example.invalid/private'}),
                         ('open_url', {'url':'https://example.invalid/?screen=private'}),
                     ]
                     for name, arguments in rejected:
@@ -301,6 +306,10 @@ struct LookTurnsTests {
                     result = copy_text('Copied שלום')
                     assert result['isError'] is False
                     answer = 'Copy complete.'
+                elif mode == 'injection':
+                    answer = json.dumps({'suggestions':[
+                        {'title':'Summarize this page', 'symbol':'doc.on.doc', 'detail':'Shows a short summary.'}
+                    ]})
                 else:
                     assert 'Suggest up to three' in prompt
                     answer = json.dumps({'suggestions':[{'title':'Copy test', 'symbol':'doc.on.doc', 'detail':'Copies it.'}]})

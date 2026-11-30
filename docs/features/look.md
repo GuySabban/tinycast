@@ -24,9 +24,11 @@ and plan. The step 12 closeout did not change what can leave the Mac.
   time, without an Always Allow option or stored approval. See the quicklink exception below.
 - **Untrusted content is data, not a request.** Suggestions have no tools and are parsed as
   bounded JSON. The act turn may call only the five Spotcast-owned typed tools below. It gets no
-  shell, scripts, plugins, web search, or personal MCP servers. Endpoint and account checks run
-  before sending the image. Both turns use the same selected Codex model (D53(a)), in separate
-  ephemeral threads and app-server processes.
+  shell, scripts, plugins, or web search. Codex launch configuration disables the personal MCP
+  servers it enumerates, or refuses launch if it cannot safely do so. That is a configuration
+  check, not proof of live isolation. Endpoint and account checks run before sending the image.
+  Both turns use the same selected Codex model (D53(a)), in separate ephemeral threads and
+  app-server processes.
 - **Only the act turn starts the Look tool server** (D46(a)). It binds to loopback with a fresh
   bearer token; calls need a known tool and validated arguments. The act budget is eight calls
   and at most 60 seconds. Rejected tool names and arguments consume the call budget without

@@ -102,8 +102,8 @@ never edited by hand.
 
 ## Phase L step 12 closeout
 
-No existing upstream files changed in step 12. The new Look feature document and the new
-offline injection case in the fork-owned `Tests/LookTurnsTests.swift` do not add app seams.
+No existing upstream files changed in step 12. The new Look feature document and the
+offline guard cases in the fork-owned `LookTurnsTests` and `LookToolServerTests` do not add app seams.
 See [LOOK §14](LOOK.md#14-seam-budget) for the measured upstream footprint through step 11:
 the original seam budget was missed and not refactored in step 12.
 
