@@ -351,6 +351,83 @@ private func runAll() async {
         check(cancelled, "Cancelled act preserves prior copy receipts")
         check(!coordinator.cancelRunningAct(), "cancelRunningAct returns false once stopped")
     }
+
+    // 10. Every way of leaving Look on PaletteState cancels in-flight work, drops the session,
+    // and never leaves a dead Look frame on the back stack.
+    do {
+        enum ExitPath: String, CaseIterable {
+            case pop, pushOther, prepareLauncher, tabToLauncher, pushCarryingQuery
+        }
+        for path in ExitPath.allCases {
+            let defaults = makeDefaults()
+            let settings = LookSettingsStore(defaults: defaults)
+            settings.isEnabled = true
+            settings.hasAcceptedNotice = true
+            let palette = PaletteState()
+            var actCancelled = false
+            weak var weakSession: FakeTurnSession?
+            let coordinator = LookCoordinator(
+                settings: settings,
+                resolveCodex: { .ready(model: "gpt-5.3-codex") },
+                isScreenRecordingGranted: { true },
+                confirmNotice: { false },
+                captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+                readContext: { testContext() },
+                makeTurns: { _, _, _, _ in
+                    let fake = FakeTurnSession()
+                    fake.suggestHandler = { [] }
+                    fake.actHandler = { _ in
+                        do {
+                            try await Task.sleep(for: .seconds(5))
+                            return LookTurns.ActResult(reply: "Late", copies: [])
+                        } catch {
+                            actCancelled = true
+                            throw error
+                        }
+                    }
+                    weakSession = fake
+                    return fake
+                },
+                openLookScreen: {
+                    if path == .pop {
+                        palette.prepare(mode: .launcher)
+                        palette.push(mode: .look)
+                    } else {
+                        palette.prepare(mode: .look)
+                    }
+                },
+                openAISettings: {})
+            coordinator.bind(to: palette)
+            coordinator.start()
+            _ = await waitUntil {
+                if case .ready = coordinator.phase { return true }
+                return false
+            }
+            coordinator.activate(.customAction("Run"))
+            _ = await waitUntil { coordinator.isActing }
+            check(weakSession != nil, "\(path.rawValue): session alive while acting")
+
+            switch path {
+            case .pop: _ = palette.pop()
+            case .pushOther: palette.push(mode: .clipboard)
+            case .prepareLauncher: palette.prepare(mode: .launcher)
+            case .tabToLauncher: palette.mode = .launcher
+            case .pushCarryingQuery: palette.pushCarryingQuery(mode: .clipboard)
+            }
+
+            check(coordinator.phase == .idle, "\(path.rawValue): phase reset to idle synchronously")
+            check(
+                !palette.backStack.contains { $0.mode == .look },
+                "\(path.rawValue): Look never saved on backStack")
+            let stopped = await waitUntil { actCancelled && weakSession == nil }
+            check(stopped, "\(path.rawValue): in-flight act cancelled and session dropped")
+        }
+    }
+
+    // 11. Deep-link consent policy requires consent for Look.
+    check(
+        DeepLinkConsentPolicy.requiresConsent(.command(.look)),
+        "Deep-link consent required for CommandID.look")
 }
 
 @main
