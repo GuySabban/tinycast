@@ -302,55 +302,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinycast erlaubt Erweiterungen, die du ausführst, deine Erinnerungen zu lesen und zu bearbeiten."
+            "value" : "Tinycast fügt Erinnerungen hinzu, die du in Look bestätigst, und erlaubt Erweiterungen, die du ausführst, deine Erinnerungen zu lesen und zu bearbeiten."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinycast lets extensions you run read and edit your reminders."
+            "value" : "Tinycast adds reminders you confirm in Look and lets extensions you run read and edit your reminders."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinycast permite que las extensiones que ejecutas lean y editen tus recordatorios."
+            "value" : "Tinycast añade los recordatorios que confirmas en Look y permite que las extensiones que ejecutas lean y editen tus recordatorios."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinycast permet aux extensions que vous lancez de lire et de modifier vos rappels."
+            "value" : "Tinycast ajoute les rappels que vous confirmez dans Look et permet aux extensions que vous lancez de lire et de modifier vos rappels."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinycastは、あなたが実行する拡張機能にリマインダーの読み取りと編集を許可します。"
+            "value" : "Tinycastは、Lookであなたが確認したリマインダーを追加し、あなたが実行する拡張機能にリマインダーの読み取りと編集を許可します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinycast는 사용자가 실행하는 확장 프로그램이 미리 알림을 읽고 편집할 수 있게 합니다."
+            "value" : "Tinycast는 Look에서 사용자가 확인한 미리 알림을 추가하고, 사용자가 실행하는 확장 프로그램이 미리 알림을 읽고 편집할 수 있게 합니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Tinycast permite que as extensões que você executa leiam e editem seus lembretes."
+            "value" : "O Tinycast adiciona os lembretes que você confirma no Look e permite que as extensões que você executa leiam e editem seus lembretes."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinycast позволяет запускаемым вами расширениям читать и редактировать ваши напоминания."
+            "value" : "Tinycast добавляет напоминания, которые вы подтверждаете в Look, и позволяет запускаемым вами расширениям читать и редактировать ваши напоминания."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tinycast 允许你运行的扩展读取和编辑你的提醒事项。"
+            "value" : "Tinycast 会添加你在 Look 中确认的提醒事项，并允许你运行的扩展读取和编辑你的提醒事项。"
           }
         }
       }
