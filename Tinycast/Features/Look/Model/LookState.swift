@@ -94,6 +94,9 @@ struct LookToolReceipt: Equatable, Identifiable, Sendable {
         case mailDraft(to: [String], subject: String?, url: URL)
         case openURL(url: URL)
         case mapsDirections(destination: String, url: URL)
+        case reminderCreate(title: String, due: Date?, notes: String?)
+        case calendarCreateEvent(
+            title: String, start: Date, durationMinutes: Int, location: String?, notes: String?)
     }
 
     let id: Int
@@ -107,13 +110,15 @@ struct LookToolReceipt: Equatable, Identifiable, Sendable {
         case .mailDraft: .mailDraft
         case .openURL: .openURL
         case .mapsDirections: .mapsDirections
+        case .reminderCreate: .reminderCreate
+        case .calendarCreateEvent: .calendarCreateEvent
         }
     }
 
     var handsOverToAnotherWindow: Bool {
         guard outcome == .succeeded else { return false }
         return switch kind {
-        case .copyText: false
+        case .copyText, .reminderCreate, .calendarCreateEvent: false
         case .calendarDraftEvent, .mailDraft, .openURL, .mapsDirections: true
         }
     }
@@ -122,7 +127,8 @@ struct LookToolReceipt: Equatable, Identifiable, Sendable {
         switch kind {
         case .copyText(let text):
             return LookSuggestion.cleaned(text, limit: 120)
-        case .calendarDraftEvent(let title, _, _, _, _):
+        case .calendarDraftEvent(let title, _, _, _, _), .calendarCreateEvent(let title, _, _, _, _),
+            .reminderCreate(let title, _, _):
             return LookSuggestion.cleaned(title, limit: 120)
         case .mailDraft(let to, let subject, _):
             let parts = [to.joined(separator: ", "), subject ?? ""].filter { !$0.isEmpty }

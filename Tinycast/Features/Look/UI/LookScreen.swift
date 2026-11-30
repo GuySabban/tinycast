@@ -330,6 +330,9 @@ private struct LookActResultView: View {
         case (.openURL, .succeeded): "safari"
         case (.openURL, .declined): "hand.raised"
         case (.mapsDirections, .succeeded): "map"
+        case (.reminderCreate, .succeeded): "checklist"
+        case (.calendarCreateEvent, .succeeded): "calendar.badge.plus"
+        case (.reminderCreate, .declined), (.calendarCreateEvent, .declined): "hand.raised"
         case (_, .notOpened): "xmark.circle"
         default: "exclamationmark.triangle"
         }
@@ -352,6 +355,12 @@ private struct LookActResultView: View {
         case (.mapsDirections, .succeeded): String(localized: "Opened directions in Maps")
         case (.mapsDirections, .notOpened): String(localized: "Directions were not opened")
         case (.mapsDirections, _): String(localized: "Couldn't open Apple Maps")
+        case (.reminderCreate, .succeeded): String(localized: "Created reminder")
+        case (.reminderCreate, .declined): String(localized: "Declined creating reminder")
+        case (.reminderCreate, _): String(localized: "Couldn't create reminder")
+        case (.calendarCreateEvent, .succeeded): String(localized: "Saved event to calendar")
+        case (.calendarCreateEvent, .declined): String(localized: "Declined saving event")
+        case (.calendarCreateEvent, _): String(localized: "Couldn't save event")
         }
     }
 

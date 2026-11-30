@@ -110,6 +110,11 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         .mapsDirections,
     ]
 
+    /// `calendar_read` joins once the owner settles which event details it may send.
+    static let tierBTools: [LookTool] = [.calendarCreateEvent, .reminderCreate]
+
+    static let actTools: [LookTool] = tierATools + tierBTools
+
     static let copyTextLimit = 10_000
     static let titleLimit = 200
     static let locationLimit = 300

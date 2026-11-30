@@ -1066,6 +1066,7 @@ run LookCaptureTests       Tinycast/Features/Look/Model/*.swift \
                            Tinycast/Features/AI/Model/JSONValue.swift
 run LookToolServerTests    Tinycast/Features/Look/Model/LookTool.swift Tinycast/Features/Look/Model/LookActionURL.swift \
                            Tinycast/Features/Look/Model/LookState.swift Tinycast/Features/Look/Model/LookSuggestion.swift \
+                           Tinycast/Features/Look/Model/LookConfirmation.swift \
                            Tinycast/Features/Look/Service/LookToolServer.swift \
                            Tinycast/Features/AI/Model/AITool.swift Tinycast/Features/AI/Model/AIToolServer.swift \
                            Tinycast/Features/AI/Model/JSONValue.swift

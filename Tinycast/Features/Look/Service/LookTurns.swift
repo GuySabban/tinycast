@@ -29,7 +29,7 @@ final class LookTurns {
     init(
         image: AIImage, context: LookPrompt.Context, model: String, launch: InstalledAILaunch = .init(),
         supportDirectory: URL = AppPaths.applicationSupport(),
-        allowedTools: [LookTool] = LookTool.tierATools,
+        allowedTools: [LookTool] = LookTool.actTools,
         handlers: LookToolServer.Handlers = .init(copyText: Paster.copyPlainText),
         suggestDuration: Duration = .seconds(LookTool.Bounds.standard.maxDuration),
         actDuration: Duration = .seconds(LookTool.Bounds.standard.maxDuration)

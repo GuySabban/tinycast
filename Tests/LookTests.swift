@@ -56,6 +56,7 @@ struct LookTests {
         stopsAtTheFirstFit()
         encodingErrorsPropagate()
         tierAToolsAndInvisibleFields()
+        tierBConfirmationShowsEveryArgument()
         eventDraftAbsoluteStart()
 
         print("\(passes) passed, \(failures) failed")
@@ -739,6 +740,68 @@ struct LookTests {
             outcome: .succeeded)
         expect(succeededMail.handsOverToAnotherWindow, "succeeded mail_draft hands over")
         expect(succeededMail.preview == "dana@example.com — Hello", "mail_draft preview joins to and subject")
+    }
+
+    static func tierBConfirmationShowsEveryArgument() {
+        expect(LookTool.tierBTools == [.calendarCreateEvent, .reminderCreate], "step 13 tier B tools")
+        expect(LookTool.tierBTools.allSatisfy { $0.tier == .change && $0.requiresConfirmation }, "tier B always asks")
+        expect(LookTool.actTools == LookTool.tierATools + LookTool.tierBTools, "act turn offers both tiers")
+        expect(!LookTool.actTools.contains(.calendarRead), "calendar_read waits for the owner's decision")
+
+        let locale = Locale(identifier: "en_US")
+        let zone = TimeZone(identifier: "Asia/Jerusalem")!
+        let start = Date(timeIntervalSince1970: 1_796_284_800)
+        let event = LookConfirmation(
+            .calendarCreateEvent(
+                title: "Dentist", start: start, durationMinutes: 90, location: "Clinic",
+                notes: "Bring forms\nTitle: Something else"),
+            locale: locale, timeZone: zone)
+        expect(event?.tool == .calendarCreateEvent, "event confirmation names its tool")
+        expect(
+            event?.fields.map(\.label) == ["Title", "Starts", "Ends", "Duration", "Location", "Notes"],
+            "event confirmation lists every argument: \(event?.fields.map(\.label) ?? [])")
+        let message = (event?.message ?? "").replacingOccurrences(of: "\u{202F}", with: " ")
+        expect(message.contains("Tool: calendar_create_event"), "message names the tool: \(message)")
+        expect(message.contains("Title: Dentist"), "message shows the title")
+        expect(
+            message.contains("Starts: Thursday, December 3, 2026 at 10:00 AM GMT+2"),
+            "start shown in the person's time zone: \(message)")
+        expect(message.contains("Ends: Thursday, December 3, 2026 at 11:30 AM GMT+2"), "end is computed and shown")
+        expect(message.contains("Duration: 1 hour, 30 minutes"), "duration shown: \(message)")
+        expect(message.contains("Location: Clinic"), "location shown")
+        expect(
+            message.hasSuffix("Notes:\n    Bring forms\n    Title: Something else"),
+            "multi-line notes are indented so they cannot pose as a field: \(message)")
+        expect(
+            message.split(separator: "\n").filter { $0.hasPrefix("Title:") }.count == 1,
+            "only the real title starts a line with its label")
+
+        let long = String(repeating: "n", count: LookTool.notesLimit)
+        let full = LookConfirmation(.reminderCreate(title: "T", due: nil, notes: long), locale: locale, timeZone: zone)
+        expect(full?.message.contains(long) == true, "notes at the limit are shown in full, not truncated")
+
+        let bare = LookConfirmation(.reminderCreate(title: "Call Dana", due: nil, notes: nil), locale: locale, timeZone: zone)
+        expect(
+            bare?.fields == [
+                .init(label: "Title", value: "Call Dana"), .init(label: "Due", value: "None"),
+                .init(label: "Notes", value: "None"),
+            ], "absent optional arguments are shown as None")
+        let due = LookConfirmation(.reminderCreate(title: "Call Dana", due: start, notes: nil), locale: locale, timeZone: zone)
+        expect(
+            due?.message.replacingOccurrences(of: "\u{202F}", with: " ")
+                .contains("Due: Thursday, December 3, 2026 at 10:00 AM GMT+2") == true,
+            "reminder due date shown in full")
+        expect(LookConfirmation(.copyText(text: "x")) == nil, "tier A tools have no tier B confirmation")
+        expect(LookConfirmation(.calendarRead(start: start, end: start.addingTimeInterval(60))) == nil,
+               "calendar_read has no confirmation until its payload is decided")
+
+        expectValidationError(
+            name: "reminder_create", arguments: #"{"title":"Call\nTitle: fake"}"#,
+            expected: .invalidCharacters(field: "title"), "a reminder title cannot carry a line break")
+
+        let receipt = LookToolReceipt(id: 0, kind: .reminderCreate(title: "Call Dana", due: nil, notes: nil), outcome: .succeeded)
+        expect(!receipt.handsOverToAnotherWindow && receipt.preview == "Call Dana" && receipt.tool == .reminderCreate,
+               "reminder receipt previews the title and is not a hand-over")
     }
 
     static func eventDraftAbsoluteStart() {

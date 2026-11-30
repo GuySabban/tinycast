@@ -261,6 +261,7 @@ final class AppCore {
     @ObservationIgnored private(set) lazy var quickAICoordinator = QuickAICoordinator(
         chats: aiChats, settings: settings, palette: palette,
         paletteCoordinator: paletteCoordinator, core: self)
+    @ObservationIgnored private lazy var lookReminders = LookReminderWriter()
     @ObservationIgnored private(set) lazy var lookCoordinator = LookCoordinator(
         settings: lookSettings,
         resolveCodex: { [unowned self] in
@@ -319,7 +320,21 @@ final class AppCore {
                     confirmTitle: String(localized: "Open"),
                     tone: .neutral,
                     confirmRole: .standard)
-            }),
+            },
+            confirmChange: { [unowned self] request in
+                await self.confirm(
+                    title: request.title, message: request.message, symbol: request.symbol,
+                    confirmTitle: request.confirmTitle, tone: .neutral, confirmRole: .standard)
+            },
+            createCalendarEvent: { [unowned self] title, start, minutes, location, notes in
+                self.calendarStore.createEvent(
+                    EventDraft(
+                        title: title, durationMinutes: minutes, fixedStart: start,
+                        location: location, notes: notes),
+                    now: Date())
+            },
+            requestReminderAccess: { [unowned self] in await self.lookReminders.requestAccess() },
+            createReminder: { [unowned self] in self.lookReminders.create(title: $0, due: $1, notes: $2) }),
         openLookScreen: { [unowned self] in self.paletteCoordinator.showPalette(mode: .look) },
         closeLookScreen: { [unowned self] in
             if self.paletteCoordinator.isShowing(.look) { self.paletteCoordinator.hidePalette() }

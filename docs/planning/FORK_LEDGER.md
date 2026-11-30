@@ -107,6 +107,15 @@ offline guard cases in the fork-owned `LookTurnsTests` and `LookToolServerTests`
 See [LOOK §14](LOOK.md#14-seam-budget) for the measured upstream footprint through step 11:
 the original seam budget was missed and not refactored in step 12.
 
+## Phase L step 13
+
+One existing upstream file changed: `Tinycast/App/AppCore.swift` (`lookCoordinator`) gained the
+`lookReminders` writer and four `toolHandlers` (`confirmChange` via `DialogController`,
+`createCalendarEvent` via `CalendarStore.createEvent`, `requestReminderAccess`, `createReminder`),
+about 16 lines, with no restructuring. `Scripts/run-tests.sh` compiles the new
+`LookConfirmation.swift` into the Look harness source list. `Localizable.xcstrings` gained 15 strings.
+Everything else is in fork-owned files under `Tinycast/Features/Look/` and `Tests/Look*`.
+
 ## Merges
 
 Each upstream merge, with what conflicted and how long it took (routine step 7). Details are in
