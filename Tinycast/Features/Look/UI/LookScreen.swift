@@ -243,9 +243,9 @@ private struct LookActResultView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.spacing.md) {
                 header
-                if !act.copies.isEmpty {
+                if !act.receipts.isEmpty {
                     VStack(alignment: .leading, spacing: metrics.spacing.xs) {
-                        ForEach(act.copies) { receipt in
+                        ForEach(act.receipts) { receipt in
                             receiptRow(receipt)
                         }
                     }
@@ -299,18 +299,16 @@ private struct LookActResultView: View {
         }
     }
 
-    private func receiptRow(_ receipt: LookCopyReceipt) -> some View {
+    private func receiptRow(_ receipt: LookToolReceipt) -> some View {
         HStack(alignment: .top, spacing: metrics.spacing.sm) {
             SymbolImage(
-                name: receipt.copied ? "doc.on.doc" : "exclamationmark.triangle",
+                name: Self.receiptSymbol(for: receipt),
                 size: metrics.size.resultRowIcon - metrics.spacing.sm,
                 monochrome: true
             )
             .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: metrics.spacing.xxs) {
-                Text(receipt.copied
-                    ? String(localized: "Copied to clipboard")
-                    : String(localized: "Couldn't copy to clipboard"))
+                Text(Self.receiptLabel(for: receipt))
                     .font(metrics.typography.rowTrailing)
                     .foregroundStyle(.secondary)
                 if !receipt.preview.isEmpty {
@@ -324,18 +322,51 @@ private struct LookActResultView: View {
         }
     }
 
+    private static func receiptSymbol(for receipt: LookToolReceipt) -> String {
+        switch (receipt.kind, receipt.outcome) {
+        case (.copyText, .succeeded): "doc.on.doc"
+        case (.calendarDraftEvent, .succeeded): "calendar"
+        case (.mailDraft, .succeeded): "envelope"
+        case (.openURL, .succeeded): "safari"
+        case (.openURL, .declined): "hand.raised"
+        case (.mapsDirections, .succeeded): "map"
+        case (_, .notOpened): "xmark.circle"
+        default: "exclamationmark.triangle"
+        }
+    }
+
+    private static func receiptLabel(for receipt: LookToolReceipt) -> String {
+        switch (receipt.kind, receipt.outcome) {
+        case (.copyText, .succeeded): String(localized: "Copied to clipboard")
+        case (.copyText, _): String(localized: "Couldn't copy to clipboard")
+        case (.calendarDraftEvent, .succeeded): String(localized: "Opened the event editor")
+        case (.calendarDraftEvent, .notOpened): String(localized: "Event editor was not opened")
+        case (.calendarDraftEvent, _): String(localized: "Calendar is unavailable")
+        case (.mailDraft, .succeeded): String(localized: "Opened email draft")
+        case (.mailDraft, .notOpened): String(localized: "Email draft was not opened")
+        case (.mailDraft, _): String(localized: "Couldn't open email draft")
+        case (.openURL, .succeeded): String(localized: "Opened link in browser")
+        case (.openURL, .declined): String(localized: "Declined opening link")
+        case (.openURL, .notOpened): String(localized: "Link was not opened")
+        case (.openURL, .failed): String(localized: "Couldn't open link")
+        case (.mapsDirections, .succeeded): String(localized: "Opened directions in Maps")
+        case (.mapsDirections, .notOpened): String(localized: "Directions were not opened")
+        case (.mapsDirections, _): String(localized: "Couldn't open Apple Maps")
+        }
+    }
+
     @ViewBuilder
     private var resultBody: some View {
         switch act {
         case .idle, .running:
             EmptyView()
-        case .completed(_, let reply, let copies):
+        case .completed(_, let reply, let receipts):
             if !reply.isEmpty {
                 Text(verbatim: reply)
                     .font(metrics.typography.rowTitle)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            } else if copies.isEmpty {
+            } else if receipts.isEmpty {
                 Text("Done.")
                     .font(metrics.typography.rowTitle)
                     .foregroundStyle(.secondary)
@@ -344,8 +375,8 @@ private struct LookActResultView: View {
             Text(LookErrorCopy.message(for: error))
                 .font(metrics.typography.rowTitle)
                 .foregroundStyle(.secondary)
-        case .cancelled(_, let copies):
-            if copies.isEmpty {
+        case .cancelled(_, let receipts):
+            if receipts.isEmpty {
                 Text("Action stopped.")
                     .font(metrics.typography.rowTitle)
                     .foregroundStyle(.secondary)

@@ -55,6 +55,8 @@ struct LookTests {
         failsPastTheLastRung()
         stopsAtTheFirstFit()
         encodingErrorsPropagate()
+        tierAToolsAndInvisibleFields()
+        eventDraftAbsoluteStart()
 
         print("\(passes) passed, \(failures) failed")
         if failures > 0 { exit(1) }
@@ -103,6 +105,8 @@ struct LookTests {
         expect(LookActionURL.webURL("https://example.com/a\nb") == nil, "newline in URL refused")
         expect(LookActionURL.webURL("https://example.com/" + String(repeating: "a", count: 2_050)) == nil,
                "over-long URL refused")
+        expect(LookActionURL.webURL("http://localhost:8080/status") != nil,
+               "loopback URL accepted per owner decision (still requires confirmation)")
     }
 
     static func buildsMailDraftURLs() {
@@ -444,6 +448,22 @@ struct LookTests {
             name: "calendar_draft_event",
             arguments: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","duration_minutes":721}"#,
             expected: .valueOutOfRange(field: "duration_minutes"), "duration above 720 rejected")
+        let longNotes = String(repeating: "x", count: LookTool.draftNotesLimit + 1)
+        expectValidationError(
+            name: "calendar_draft_event",
+            arguments: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","notes":"\#(longNotes)"}"#,
+            expected: .tooLong(field: "notes", max: LookTool.draftNotesLimit),
+            "calendar draft notes above visible limit rejected")
+        expectValidationError(
+            name: "calendar_draft_event",
+            arguments: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","notes":"1\n2\n3\n4\n5"}"#,
+            expected: .valueOutOfRange(field: "notes"),
+            "calendar draft notes over 4 lines rejected")
+        let fourLinesWithTrailingNewline = try? LookTool.validate(
+            name: "calendar_draft_event",
+            argumentsJSON: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","notes":"1\n2\n3\n4\n"}"#,
+            allowed: Set(LookTool.allCases), now: referenceNow)
+        expect(fourLinesWithTrailingNewline != nil, "4-line calendar draft notes with trailing newline accepted")
 
         expectValidationError(
             name: "open_url", arguments: #"{"url":"file:///etc/passwd"}"#,
@@ -680,5 +700,63 @@ struct LookTests {
         var tried = 0
         let threw = (try? LookImageEncoding.first(fitting: 10) { _ in tried += 1; throw Broken() }) == nil
         expect(threw && tried == 1, "an encoder failure ends the Look: tried \(tried)")
+    }
+
+    static func tierAToolsAndInvisibleFields() {
+        expect(
+            LookTool.tierATools == [.copyText, .calendarDraftEvent, .mailDraft, .openURL, .mapsDirections],
+            "tierATools lists all five hand-over tools")
+        expect(LookTool.tierATools.allSatisfy { $0.tier == .handOver }, "every tierATool is tier A")
+
+        expectValidationError(
+            name: "calendar_draft_event",
+            arguments: #"{"title":"\u2800","start":"2026-12-01T10:00:00Z"}"#,
+            expected: .emptyValue(field: "title"), "Braille blank calendar title refused")
+        expectValidationError(
+            name: "calendar_draft_event",
+            arguments: #"{"title":"\u0301","start":"2026-12-01T10:00:00Z"}"#,
+            expected: .emptyValue(field: "title"), "combining-mark-only title refused")
+        expectValidationError(
+            name: "maps_directions",
+            arguments: #"{"destination":"\u2800"}"#,
+            expected: .emptyValue(field: "destination"), "Braille blank destination refused")
+        expectValidationError(
+            name: "mail_draft",
+            arguments: #"{"subject":"\u2800","body":"\u2800"}"#,
+            expected: .noChanges, "invisible-only subject and body normalize to empty mail_draft")
+
+        let receipt = LookToolReceipt(
+            id: 0,
+            kind: .openURL(url: URL(string: "https://example.com/a?b=1")!),
+            outcome: .declined)
+        expect(!receipt.handsOverToAnotherWindow, "declined open_url does not hand over")
+        expect(receipt.preview == "https://example.com/a?b=1", "open_url preview keeps full URL")
+        let succeededMail = LookToolReceipt(
+            id: 1,
+            kind: .mailDraft(
+                to: ["dana@example.com"], subject: "Hello",
+                url: URL(string: "mailto:dana@example.com?subject=Hello")!),
+            outcome: .succeeded)
+        expect(succeededMail.handsOverToAnotherWindow, "succeeded mail_draft hands over")
+        expect(succeededMail.preview == "dana@example.com — Hello", "mail_draft preview joins to and subject")
+    }
+
+    static func eventDraftAbsoluteStart() {
+        let fixed = Date(timeIntervalSince1970: 1_796_120_400)
+        var draft = EventDraft(
+            title: "  Design Review  ", durationMinutes: 90, fixedStart: fixed,
+            location: "  Room 4  ", notes: "  Bring deck  ")
+        expect(draft.start(from: referenceNow) == fixed, "fixedStart overrides relative offset")
+        expect(draft.end(from: referenceNow) == fixed.addingTimeInterval(90 * 60), "end uses fixedStart + duration")
+        expect(draft.trimmedLocation == "Room 4", "location trimmed")
+        expect(draft.trimmedNotes == "Bring deck", "notes trimmed")
+        draft.location = "   "
+        draft.notes = "\n\t"
+        expect(draft.trimmedLocation == nil && draft.trimmedNotes == nil, "blank location/notes become nil")
+        expect(EventDraft.durationOptions(including: 30) == [15, 30, 45, 60], "standard duration keeps list")
+        expect(EventDraft.durationOptions(including: 90) == [15, 30, 45, 60, 90], "custom duration inserted sorted")
+        expect(
+            !EventDraft.label(fixedStart: fixed, locale: Locale(identifier: "en_US"), timeZone: .gmt).isEmpty,
+            "fixedStart formats non-empty label")
     }
 }

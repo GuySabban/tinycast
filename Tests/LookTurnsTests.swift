@@ -23,14 +23,19 @@ struct LookTurnsTests {
         let image = AIImage(data: Data([1, 2, 3]), mimeType: "image/png")
         let context = LookPrompt.Context(
             appName: "Test App", bundleID: "test.app", windowTitle: "Test Window",
-            date: Date(), timeZone: .gmt, language: "en-US", tools: [.openURL])
+            date: Date(), timeZone: .gmt, language: "en-US", tools: [.mailSend])
         var clipboard: [String] = []
+        var confirmedURLs: [URL] = []
 
         func turns(_ mode: String, duration: Duration = .seconds(10)) -> LookTurns {
             LookTurns(
                 image: image, context: context, model: "test-model",
                 launch: .init(commandPath: executable.path, environment: ["LOOK_MODE": mode, "LOOK_AUDIT": audit.path]),
-                supportDirectory: directory, copy: { clipboard.append($0); return true },
+                supportDirectory: directory,
+                handlers: .init(
+                    copyText: { clipboard.append($0); return true },
+                    canDraftCalendarEvent: { true },
+                    confirmOpenURL: { confirmedURLs.append($0); return true }),
                 suggestDuration: duration, actDuration: duration)
         }
 
@@ -39,14 +44,26 @@ struct LookTurnsTests {
         try expect(suggestions.map(\.title) == ["Copy test"], "Parses a tool-free suggest reply")
         let result = try await look.act(.suggestion(suggestions[0]))
         try expect(result.reply == "Copy complete.", "Returns act reply")
-        try expect(result.copies == [.init(text: "Copied שלום", copied: true)], "Returns exact copy receipt")
+        try expect(
+            result.receipts == [.init(id: 0, kind: .copyText(text: "Copied שלום"), outcome: .succeeded)],
+            "Returns exact copy receipt")
         try expect(clipboard == ["Copied שלום"], "Typed copy through a separate ephemeral Codex thread")
+
+        let handover = try await turns("handover").act(.custom("Open directions and copy address"))
+        try expect(handover.receipts.count == 2, "Hand-over turn records maps_directions + copy_text receipts")
+        try expect(handover.receipts[0].tool == .mapsDirections && handover.receipts[1].tool == .copyText,
+                   "Non-focus-stealing hand-over lets Codex finish remaining steps")
+        try expect(clipboard == ["Copied שלום", "12 Herzl St"], "Copy after hand-over ran to completion")
+        let openURLTurn = try await turns("open-url").act(.custom("Open link"))
+        try expect(confirmedURLs.map(\.absoluteString) == ["https://example.com"], "open_url asks confirmation")
+        try expect(openURLTurn.receipts.first?.tool == .openURL && openURLTurn.receipts.first?.outcome == .succeeded,
+                   "Approved open_url recorded for post-turn hand-over")
         do {
             _ = try await look.act(.custom("Try again"))
             throw Failure(message: "A second act spent another Look budget")
         } catch LookTurns.Failure.alreadyStarted { }
         let successfulTurns = try auditLines(audit)
-        try expect(successfulTurns.count == 2 && Set(successfulTurns).count == 2, "Different processes for suggest and act")
+        try expect(successfulTurns.count == 4 && Set(successfulTurns).count == 4, "Different processes for suggest and act")
 
         for unsafe in ["endpoint", "account", "mcp-list", "mcp-name"] {
             var refused = false
@@ -62,7 +79,7 @@ struct LookTurnsTests {
 
         let cancellation = Task { try await turns("copy-loop").act(.custom("Copy test")) }
         do {
-            try await waitForCopies { clipboard.count >= 3 }
+            try await waitForCopies { clipboard.count >= 4 }
         } catch {
             cancellation.cancel()
             throw error
@@ -73,9 +90,11 @@ struct LookTurnsTests {
             throw Failure(message: "Cancelled turn returned a result")
         } catch let failure as LookTurns.ActFailure {
             try expect(failure.underlying is CancellationError, "Preserves cancellation")
-            try expect(failure.copies.count >= 2, "Fixture copied before cancellation")
-            try expect(failure.copies == clipboard.dropFirst().map { .init(text: $0, copied: true) },
-                       "Cancellation returns all completed copies")
+            try expect(failure.receipts.count >= 2, "Fixture copied before cancellation")
+            let expected = clipboard.dropFirst(2).enumerated().map {
+                LookToolReceipt(id: $0.offset, kind: .copyText(text: $0.element), outcome: .succeeded)
+            }
+            try expect(failure.receipts == expected, "Cancellation returns all completed copies")
         }
         let afterCancellation = clipboard.count
         try await Task.sleep(for: .milliseconds(450))
@@ -86,9 +105,11 @@ struct LookTurnsTests {
             throw Failure(message: "Timed-out turn returned a result")
         } catch let failure as LookTurns.ActFailure {
             guard case LookTurns.Failure.timedOut = failure.underlying else { throw failure }
-            try expect(!failure.copies.isEmpty, "Fixture copied before timeout")
-            try expect(failure.copies == clipboard.dropFirst(afterCancellation).map { .init(text: $0, copied: true) },
-                       "Timeout returns all completed copies")
+            try expect(!failure.receipts.isEmpty, "Fixture copied before timeout")
+            let expected = clipboard.dropFirst(afterCancellation).enumerated().map {
+                LookToolReceipt(id: $0.offset, kind: .copyText(text: $0.element), outcome: .succeeded)
+            }
+            try expect(failure.receipts == expected, "Timeout returns all completed copies")
         }
         let afterTimeout = clipboard.count
         try await Task.sleep(for: .milliseconds(450))
@@ -169,12 +190,15 @@ struct LookTurnsTests {
                 '_meta':{'codex_approval_kind':'mcp_tool_call', 'tool_name':tool}}})
             return json.loads(sys.stdin.readline())['result']['action']
 
-        def copy_text(text):
+        def call_tool(name, arguments):
             body = {'jsonrpc':'2.0', 'id':1, 'method':'tools/call',
-                    'params':{'name':'copy_text', 'arguments':{'text':text}}}
+                    'params':{'name':name, 'arguments':arguments}}
             request = urllib.request.Request(url, data=json.dumps(body).encode(),
                 headers={'Authorization':'Bearer ' + token, 'Content-Type':'application/json'})
             return json.load(urllib.request.urlopen(request, timeout=2))['result']
+
+        def copy_text(text):
+            return call_tool('copy_text', {'text': text})
 
         def copy_loop():
             index = 0
@@ -216,7 +240,7 @@ struct LookTurnsTests {
                 assert params['sandboxPolicy'] == {'type':'readOnly', 'networkAccess':False}
                 assert params['input'][1] == {'type':'image', 'url':'data:image/png;base64,AQID'}
                 prompt = params['input'][0]['text']
-                assert 'Test Window' in prompt and 'copy_text' in prompt and 'open_url' not in prompt
+                assert 'Test Window' in prompt and 'copy_text' in prompt and 'open_url' in prompt and 'mail_send' not in prompt
                 with open(os.environ['LOOK_AUDIT'], 'a') as audit:
                     audit.write(thread + '\n')
                 turn = {'id':'test-turn'}
@@ -230,9 +254,20 @@ struct LookTurnsTests {
                     threading.Thread(target=copy_loop, daemon=True).start()
                     continue
                 assert approval('personal', 'copy_text') == 'decline'
-                assert approval('tinycast-look', 'open_url') == 'decline'
+                assert approval('tinycast-look', 'mail_send') == 'decline'
+                assert approval('tinycast-look', 'open_url') == ('accept' if act else 'decline')
                 assert approval('tinycast-look', 'copy_text') == ('accept' if act else 'decline')
-                if act:
+                if mode == 'handover':
+                    assert act
+                    assert call_tool('maps_directions', {'destination':'12 Herzl St'})['isError'] is False
+                    assert call_tool('mail_draft', {'to':['dana@example.com'], 'subject':'Hi'})['isError'] is True
+                    assert copy_text('12 Herzl St')['isError'] is False
+                    answer = 'Handed over.'
+                elif mode == 'open-url':
+                    assert act
+                    assert call_tool('open_url', {'url':'https://example.com'})['isError'] is False
+                    answer = 'Opened.'
+                elif act:
                     assert 'Chosen action' in prompt and 'Copy test' in prompt
                     result = copy_text('Copied שלום')
                     assert result['isError'] is False

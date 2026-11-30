@@ -79,13 +79,59 @@ enum LookTurnError: Equatable, Sendable {
     case other(String)
 }
 
-struct LookCopyReceipt: Equatable, Identifiable, Sendable {
+struct LookToolReceipt: Equatable, Identifiable, Sendable {
+    enum Outcome: Equatable, Sendable {
+        case succeeded
+        case declined
+        case notOpened
+        case failed
+    }
+
+    enum Kind: Equatable, Sendable {
+        case copyText(text: String)
+        case calendarDraftEvent(
+            title: String, start: Date, durationMinutes: Int, location: String?, notes: String?)
+        case mailDraft(to: [String], subject: String?, url: URL)
+        case openURL(url: URL)
+        case mapsDirections(destination: String, url: URL)
+    }
+
     let id: Int
-    let text: String
-    let copied: Bool
+    let kind: Kind
+    let outcome: Outcome
+
+    var tool: LookTool {
+        switch kind {
+        case .copyText: .copyText
+        case .calendarDraftEvent: .calendarDraftEvent
+        case .mailDraft: .mailDraft
+        case .openURL: .openURL
+        case .mapsDirections: .mapsDirections
+        }
+    }
+
+    var handsOverToAnotherWindow: Bool {
+        guard outcome == .succeeded else { return false }
+        return switch kind {
+        case .copyText: false
+        case .calendarDraftEvent, .mailDraft, .openURL, .mapsDirections: true
+        }
+    }
 
     var preview: String {
-        LookSuggestion.cleaned(text, limit: 120)
+        switch kind {
+        case .copyText(let text):
+            return LookSuggestion.cleaned(text, limit: 120)
+        case .calendarDraftEvent(let title, _, _, _, _):
+            return LookSuggestion.cleaned(title, limit: 120)
+        case .mailDraft(let to, let subject, _):
+            let parts = [to.joined(separator: ", "), subject ?? ""].filter { !$0.isEmpty }
+            return LookSuggestion.cleaned(parts.joined(separator: " — "), limit: 120)
+        case .openURL(let url):
+            return url.absoluteString
+        case .mapsDirections(let destination, _):
+            return LookSuggestion.cleaned(destination, limit: 120)
+        }
     }
 }
 
@@ -98,20 +144,20 @@ enum LookSuggestionsPhase: Equatable, Sendable {
 enum LookActPhase: Equatable, Sendable {
     case idle
     case running(actionTitle: String)
-    case completed(actionTitle: String, reply: String, copies: [LookCopyReceipt])
-    case failed(actionTitle: String, error: LookTurnError, copies: [LookCopyReceipt])
-    case cancelled(actionTitle: String, copies: [LookCopyReceipt])
+    case completed(actionTitle: String, reply: String, receipts: [LookToolReceipt])
+    case failed(actionTitle: String, error: LookTurnError, receipts: [LookToolReceipt])
+    case cancelled(actionTitle: String, receipts: [LookToolReceipt])
 
     var isRunning: Bool {
         if case .running = self { return true }
         return false
     }
 
-    var copies: [LookCopyReceipt] {
+    var receipts: [LookToolReceipt] {
         switch self {
         case .idle, .running: []
-        case .completed(_, _, let copies), .failed(_, _, let copies), .cancelled(_, let copies):
-            copies
+        case .completed(_, _, let receipts), .failed(_, _, let receipts), .cancelled(_, let receipts):
+            receipts
         }
     }
 }

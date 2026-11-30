@@ -308,10 +308,26 @@ final class AppCore {
         readContext: { [unowned self] in
             LookCoordinator.currentContext(targetApp: self.paletteCoordinator.targetApp)
         },
+        toolHandlers: LookToolServer.Handlers(
+            copyText: Paster.copyPlainText,
+            canDraftCalendarEvent: { [unowned self] in self.calendarCoordinator.canDraftEvent() },
+            confirmOpenURL: { [unowned self] url in
+                await self.confirm(
+                    title: String(localized: "Open link in browser?"),
+                    message: url.absoluteString,
+                    symbol: "safari",
+                    confirmTitle: String(localized: "Open"),
+                    tone: .neutral,
+                    confirmRole: .standard)
+            }),
         openLookScreen: { [unowned self] in self.paletteCoordinator.showPalette(mode: .look) },
         closeLookScreen: { [unowned self] in
             if self.paletteCoordinator.isShowing(.look) { self.paletteCoordinator.hidePalette() }
         },
+        openCalendarDraft: { [unowned self] draft in self.calendarCoordinator.draftEvent(draft) },
+        openMailDraft: { NSWorkspace.shared.open($0) },
+        openURL: { NSWorkspace.shared.open($0) },
+        openMapsDirections: { NSWorkspace.shared.open($0) },
         openAISettings: { [unowned self] in
             if self.paletteCoordinator.isVisible { self.paletteCoordinator.hidePalette(restoreFocus: false) }
             self.settingsCoordinator.showSettings(tab: .ai)

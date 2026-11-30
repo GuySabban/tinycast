@@ -290,6 +290,21 @@ final class CalendarCoordinator {
         paletteCoordinator.showPalette(mode: .eventEditor)
     }
 
+    func canDraftEvent() -> Bool {
+        store.refreshAccess()
+        return settings.calendarEnabled && store.access == .granted
+    }
+
+    @discardableResult
+    func draftEvent(_ draft: EventDraft) -> Bool {
+        guard canDraftEvent() else { return false }
+        let session = EventEditorSession()
+        session.draft = draft
+        editor = session
+        paletteCoordinator.showPalette(mode: .eventEditor)
+        return true
+    }
+
     func saveEvent() {
         guard let editor, editor.draft.isValid, !core.isShowingDialog else { return }
         store.refreshAccess()

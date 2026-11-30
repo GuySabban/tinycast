@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 @main
 @MainActor
@@ -7,17 +8,26 @@ struct LookToolServerTests {
     private static var failures = 0
 
     static func main() async throws {
-        try await servesOnlyCopyWithTheTurnToken()
+        try await servesTierAToolsWithTheTurnToken()
+        try await openURLRequiresConfirmationAndRespectsCancellation()
         try await elapsedDeadlineRefusesCopy()
         try await idleAndClosedConnectionsCannotDispatch()
         if failures > 0 { exit(1) }
         print("LookToolServerTests passed")
     }
 
-    private static func servesOnlyCopyWithTheTurnToken() async throws {
+    private static func servesTierAToolsWithTheTurnToken() async throws {
         var copies: [String] = []
-        let server = LookToolServer(deadline: .now.advanced(by: .seconds(10))) { copies.append($0); return true }
-        let next = LookToolServer(deadline: .now.advanced(by: .seconds(10))) { _ in false }
+        var calendarAvailable = false
+        let server = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            handlers: .init(
+                copyText: { copies.append($0); return true },
+                canDraftCalendarEvent: { calendarAvailable },
+                confirmOpenURL: { _ in false }))
+        let next = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            handlers: .init(copyText: { _ in false }))
         defer { server.stop(); next.stop() }
         let transport = try await server.start().transport
         let nextTransport = try await next.start().transport
@@ -28,9 +38,12 @@ struct LookToolServerTests {
         expect(token != nextToken, "Randomness per turn")
         expect(!server.consents(to: .init(handle: "look", tool: "copy_text")), "Not approved before the turn starts")
         server.arm()
-        expect(server.consents(to: .init(handle: "look", tool: "copy_text")), "Only typed copy can be approved")
+        for tool in LookTool.tierATools {
+            expect(server.consents(to: .init(handle: "look", tool: tool.rawValue)), "Tier A \(tool.rawValue) approved")
+        }
         expect(!server.consents(to: .init(handle: "other", tool: "copy_text")), "Wrong server refused")
-        expect(!server.consents(to: .init(handle: "look", tool: "open_url")), "Wrong tool refused")
+        expect(!server.consents(to: .init(handle: "look", tool: "mail_send")), "Tier B tool refused")
+        expect(!server.consents(to: .init(handle: "look", tool: "calendar_create_event")), "Tier B calendar refused")
 
         let client = Client(url: URL(string: url)!, token: token)
         defer { client.session.invalidateAndCancel() }
@@ -55,29 +68,185 @@ struct LookToolServerTests {
         expect(initialized.result?["protocolVersion"] == .string("2025-06-18"), "MCP initialization")
         let list = try await client.request(Self.rpc("tools/list"))
         let advertised = list.result?["tools"]?.arrayValue ?? []
+        let names = advertised.compactMap { $0.objectValue?["name"]?.stringValue }
+        expect(names == LookTool.tierATools.map(\.rawValue), "All five tier A tools advertised: \(names)")
         let onlyTool = advertised.first?.objectValue
-        expect(advertised.count == 1 && onlyTool?["name"] == .string("copy_text"), "Only copy_text advertised")
         expect(onlyTool?["inputSchema"] == LookTool.copyText.inputSchema, "Reuses the validated schema")
         expect(onlyTool?["annotations"]?.objectValue?["readOnlyHint"] == .bool(false), "Not declared read-only")
 
-        let wrongTool = try await client.request(Self.call("open_url", arguments: "{}"))
+        let wrongTool = try await client.request(Self.call("mail_send", arguments: "{}"))
         let badArgs = try await client.request(Self.call("copy_text", arguments: #"{"text":"hi","extra":0}"#))
         let bidi = try await client.request(Self.call("copy_text", arguments: #"{"text":"שלום\u200F"}"#))
-        expect(wrongTool.isError && badArgs.isError && bidi.isError, "Wrong tool, field and RLM refused")
+        expect(wrongTool.isError && badArgs.isError && bidi.isError, "Tier B tool, extra field and RLM refused")
         expect(copies.isEmpty, "Invalid calls do not reach the pasteboard sink")
+
         let text = "שלום / 👩\u{200D}💻 / می\u{200C}خواهم"
         let unicode = try await client.request(Self.call("copy_text", arguments: #"{"text":"\#(text)"}"#))
         expect(!unicode.isError && copies == [text], "Preserves Hebrew, ZWJ emoji and Persian ZWNJ")
-        for _ in 0..<4 {
-            let allowed = try await client.request(copy)
-            expect(!allowed.isError, "Up to eight calls including invalid ones")
-        }
+
+        let calUnavailable = try await client.request(Self.call(
+            "calendar_draft_event",
+            arguments: #"{"title":"Standup","start":"2026-12-01T10:00:00Z"}"#))
+        expect(calUnavailable.isError, "calendar_draft_event errors when calendar is unavailable")
+
+        calendarAvailable = true
+        let cal = try await client.request(Self.call(
+            "calendar_draft_event",
+            arguments: #"{"title":"Standup","start":"2026-12-01T10:00:00Z","duration_minutes":45,"location":"HQ"}"#))
+        expect(!cal.isError, "calendar_draft_event succeeds when calendar is available")
+
+        // A second hand-over in the same turn is refused so earlier drafts are never silently dropped.
+        let secondCal = try await client.request(Self.call(
+            "calendar_draft_event",
+            arguments: #"{"title":"Second","start":"2026-12-01T11:00:00Z"}"#))
+        let secondHandOver = try await client.request(Self.call(
+            "mail_draft",
+            arguments: #"{"to":["dana@example.com"],"subject":"Hello","body":"Line 1"}"#))
+        expect(secondCal.isError && secondHandOver.isError, "Second hand-over in same turn is refused")
+        expect(server.receipts.filter(\.handsOverToAnotherWindow).count == 1, "Only the first hand-over is recorded")
+
+        // 8 calls used (3 invalid + 1 copy + 1 unavailable cal + 1 cal + 2 refused hand-overs); 9th is refused.
         let excess = try await client.request(copy)
-        expect(excess.isError && copies.count == 5, "Ninth call is refused before copy")
+        expect(excess.isError && copies.count == 1, "Ninth call is refused before copy")
         server.stop()
         expect(!server.consents(to: .init(handle: "look", tool: "copy_text")), "No approval after stop")
         let stopped = try? await client.request(copy)
-        expect(stopped == nil && copies.count == 5, "Stopped listener does not dispatch")
+        expect(stopped == nil && copies.count == 1, "Stopped listener does not dispatch")
+    }
+
+    private static func openURLRequiresConfirmationAndRespectsCancellation() async throws {
+        var confirmedURLs: [URL] = []
+        let declineServer = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            handlers: .init(
+                copyText: { _ in true },
+                confirmOpenURL: { url in
+                    confirmedURLs.append(url)
+                    return false
+                }))
+        defer { declineServer.stop() }
+        guard case .url(let declineURL, _, let declineToken) = try await declineServer.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        declineServer.arm()
+        let declineClient = Client(url: URL(string: declineURL)!, token: declineToken)
+        defer { declineClient.session.invalidateAndCancel() }
+
+        let declined = try await declineClient.request(Self.call(
+            "open_url", arguments: #"{"url":"https://example.com/secret?token=123"}"#))
+        expect(declined.isError && confirmedURLs.count == 1, "Declined open_url returns error")
+        expect(declineServer.receipts.last?.outcome == .declined, "Declined open_url recorded as declined")
+
+        // A declined confirmation consumes the turn's hand-over slot so the model cannot nag again.
+        let nag = try await declineClient.request(Self.call(
+            "open_url", arguments: #"{"url":"https://example.com/again"}"#))
+        let nagMaps = try await declineClient.request(Self.call(
+            "maps_directions", arguments: #"{"destination":"12 Herzl St"}"#))
+        expect(nag.isError && nagMaps.isError && confirmedURLs.count == 1,
+               "Declined open_url blocks repeat confirmation prompts in the same turn")
+
+        let approveServer = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            handlers: .init(
+                copyText: { _ in true },
+                confirmOpenURL: { url in
+                    confirmedURLs.append(url)
+                    return true
+                }))
+        defer { approveServer.stop() }
+        guard case .url(let approveURL, _, let approveToken) = try await approveServer.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        approveServer.arm()
+        let approveClient = Client(url: URL(string: approveURL)!, token: approveToken)
+        defer { approveClient.session.invalidateAndCancel() }
+        let approved = try await approveClient.request(Self.call(
+            "open_url", arguments: #"{"url":"https://example.com/docs"}"#))
+        expect(!approved.isError, "Approved open_url succeeds")
+        expect(
+            approveServer.receipts.last == .init(
+                id: 0, kind: .openURL(url: URL(string: "https://example.com/docs")!), outcome: .succeeded),
+            "Approved open_url recorded as succeeded with exact validated URL")
+
+        // maps_directions prepares a tier A hand-over without confirmation per owner decision.
+        let mapsServer = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            handlers: .init(copyText: { _ in true }))
+        defer { mapsServer.stop() }
+        guard case .url(let mapsURL, _, let mapsToken) = try await mapsServer.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        mapsServer.arm()
+        let mapsClient = Client(url: URL(string: mapsURL)!, token: mapsToken)
+        defer { mapsClient.session.invalidateAndCancel() }
+        let mapsOK = try await mapsClient.request(Self.call(
+            "maps_directions", arguments: #"{"destination":"12 Herzl St"}"#))
+        let mapsRepeat = try await mapsClient.request(Self.call(
+            "maps_directions", arguments: #"{"destination":"14 Herzl St"}"#))
+        expect(!mapsOK.isError && mapsRepeat.isError, "maps_directions succeeds once and refuses a second hand-over")
+        expect(mapsServer.receipts.count == 1 && mapsServer.receipts[0].outcome == .succeeded,
+               "maps_directions recorded as succeeded")
+
+        // Stop during confirmation immediately cancels the awaiting confirmation task so no dialog outlives the turn.
+        let confirmationCancelled = Mutex(false)
+        let cancelServer = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            handlers: .init(
+                copyText: { _ in true },
+                confirmOpenURL: { _ in
+                    await withTaskCancellationHandler {
+                        try? await Task.sleep(for: .seconds(5))
+                        return !Task.isCancelled
+                    } onCancel: {
+                        confirmationCancelled.withLock { $0 = true }
+                    }
+                }))
+        defer { cancelServer.stop() }
+        guard case .url(let cancelURL, _, let cancelToken) = try await cancelServer.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        cancelServer.arm()
+        let cancelClient = Client(url: URL(string: cancelURL)!, token: cancelToken)
+        defer { cancelClient.session.invalidateAndCancel() }
+        let inFlight = Task {
+            try? await cancelClient.request(Self.call("open_url", arguments: #"{"url":"https://example.com/late"}"#))
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        cancelServer.stop()
+        _ = await inFlight.value
+        try await Task.sleep(for: .milliseconds(40))
+        expect(confirmationCancelled.withLock { $0 }, "Stop during open_url confirmation cancels the dialog task immediately")
+        expect(cancelServer.receipts.isEmpty, "Stop during open_url confirmation prevents recording hand-over")
+
+        // Deadline expiry during confirmation also cancels the awaiting confirmation task without stop().
+        let deadlineEntered = Mutex(false)
+        let deadlineCancelled = Mutex(false)
+        let deadlineServer = LookToolServer(
+            deadline: .now.advanced(by: .milliseconds(350)),
+            handlers: .init(
+                copyText: { _ in true },
+                confirmOpenURL: { _ in
+                    deadlineEntered.withLock { $0 = true }
+                    return await withTaskCancellationHandler {
+                        try? await Task.sleep(for: .seconds(5))
+                        return !Task.isCancelled
+                    } onCancel: {
+                        deadlineCancelled.withLock { $0 = true }
+                    }
+                }))
+        defer { deadlineServer.stop() }
+        guard case .url(let deadlineURL, _, let deadlineToken) = try await deadlineServer.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        deadlineServer.arm()
+        let deadlineClient = Client(url: URL(string: deadlineURL)!, token: deadlineToken)
+        defer { deadlineClient.session.invalidateAndCancel() }
+        let deadlineCall = try? await deadlineClient.request(
+            Self.call("open_url", arguments: #"{"url":"https://example.com/deadline"}"#))
+        expect(
+            deadlineEntered.withLock { $0 } && deadlineCancelled.withLock { $0 }
+                && (deadlineCall?.isError ?? true) && deadlineServer.receipts.isEmpty,
+            "Turn deadline cancels open_url confirmation dialog immediately")
     }
 
     private static func nonLoopbackIPv4Address() -> String? {
@@ -99,7 +268,7 @@ struct LookToolServerTests {
     private static func elapsedDeadlineRefusesCopy() async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         var copied = false
-        let server = LookToolServer(deadline: deadline) { _ in copied = true; return true }
+        let server = LookToolServer(deadline: deadline, handlers: .init(copyText: { _ in copied = true; return true }))
         defer { server.stop() }
         guard case .url(let url, _, let token) = try await server.start().transport else {
             fatalError("Expected URL transport")
@@ -115,7 +284,8 @@ struct LookToolServerTests {
 
     private static func idleAndClosedConnectionsCannotDispatch() async throws {
         var copies: [String] = []
-        let server = LookToolServer(deadline: .now.advanced(by: .seconds(10))) { copies.append($0); return true }
+        let server = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)), handlers: .init(copyText: { copies.append($0); return true }))
         defer { server.stop() }
         guard case .url(let url, _, let token) = try await server.start().transport,
             let portNumber = URL(string: url)?.port, let port = NWEndpoint.Port(rawValue: UInt16(portNumber))

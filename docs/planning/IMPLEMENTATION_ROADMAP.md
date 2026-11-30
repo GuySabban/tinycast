@@ -400,8 +400,12 @@ New:
 10. **Coordinator, screen and seam edits:** `LookCoordinator`, `PaletteMode.look`, `LookScreen`
     (suggestions, the "Write your own action" field, result lines, the permission and no-Codex
     rows), the one-time notice (D37), `LookSettingsStore`, `CommandID.look`, deep-link consent, ⌘L.
-11. **Hand-over tools (tier A):** `calendar_draft_event` with an absolute start on `EventDraft`,
-    `mail_draft`, `open_url`, `maps_directions`.
+11. **Hand-over tools (tier A):** `calendar_draft_event` with an absolute start on `EventDraft`
+    (notes capped at 280 chars / 4 lines, shown in full), `mail_draft`, `open_url`,
+    `maps_directions`. Implemented with deferred post-turn hand-overs, one hand-over attempt per
+    turn, and turn-scoped dialog dismissal; on 2026-11-30 the owner confirmed the plan stands as
+    written (no `maps_directions` confirmation dialog, no loopback/LAN block on `open_url`, no
+    600 ms confirm arming delay).
 12. **Strings, checks, hands-on run, upstream merge, feature document:** the targets in `LOOK.md`
     section 11, the injection checks below, `docs/features/look.md` with its invariants, the
     ledger. **Look is usable from here.**

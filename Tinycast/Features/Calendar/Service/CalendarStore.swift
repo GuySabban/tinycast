@@ -273,6 +273,8 @@ final class CalendarStore {
         event.title = draft.trimmedTitle
         event.startDate = draft.start(from: now)
         event.endDate = draft.end(from: now)
+        if let location = draft.trimmedLocation { event.location = location }
+        if let notes = draft.trimmedNotes { event.notes = notes }
         guard (try? store.save(event, span: .thisEvent, commit: true)) != nil else { return false }
         reload()
         return true

@@ -29,7 +29,7 @@ private func testContext() -> LookPrompt.Context {
 private final class FakeTurnSession: LookTurnSession {
     var suggestHandler: @MainActor () async throws -> [LookSuggestion] = { [] }
     var actHandler: @MainActor (LookPrompt.ChosenAction) async throws -> LookTurns.ActResult = { _ in
-        LookTurns.ActResult(reply: "Done", copies: [])
+        LookTurns.ActResult(reply: "Done", receipts: [])
     }
     var suggestCalls = 0
     var actCalls: [LookPrompt.ChosenAction] = []
@@ -265,9 +265,9 @@ private func runAll() async {
         fake.actHandler = { _ in
             throw LookTurns.ActFailure(
                 underlying: LookTurns.Failure.timedOut,
-                copies: [
-                    LookToolServer.CopyReceipt(text: "let x = 42", copied: true),
-                    LookToolServer.CopyReceipt(text: "secret", copied: false),
+                receipts: [
+                    LookToolReceipt(id: 0, kind: .copyText(text: "let x = 42"), outcome: .succeeded),
+                    LookToolReceipt(id: 1, kind: .copyText(text: "secret"), outcome: .failed),
                 ])
         }
         var noticeCount = 0
@@ -294,9 +294,10 @@ private func runAll() async {
         coordinator.activate(.suggestion(0, s1)) { cleared = true }
         check(cleared, "Activating suggestion clears query")
         let failedWithReceipts = await waitUntil {
-            if case .ready(_, .failed(_, .timedOut, let copies)) = coordinator.phase {
-                return copies.count == 2 && copies[0].text == "let x = 42" && copies[0].copied
-                    && copies[1].text == "secret" && !copies[1].copied
+            if case .ready(_, .failed(_, .timedOut, let receipts)) = coordinator.phase {
+                return receipts.count == 2
+                    && receipts[0].kind == .copyText(text: "let x = 42") && receipts[0].outcome == .succeeded
+                    && receipts[1].kind == .copyText(text: "secret") && receipts[1].outcome == .failed
             }
             return false
         }
@@ -317,11 +318,19 @@ private func runAll() async {
         fake.actHandler = { _ in
             do {
                 try await Task.sleep(for: .seconds(5))
-                return LookTurns.ActResult(reply: "Late", copies: [])
+                return LookTurns.ActResult(reply: "Late", receipts: [])
             } catch {
                 throw LookTurns.ActFailure(
                     underlying: error,
-                    copies: [LookToolServer.CopyReceipt(text: "before cancel", copied: true)])
+                    receipts: [
+                        LookToolReceipt(id: 0, kind: .copyText(text: "before cancel"), outcome: .succeeded),
+                        LookToolReceipt(
+                            id: 1,
+                            kind: .mailDraft(
+                                to: ["dana@example.com"], subject: "Unsent",
+                                url: URL(string: "mailto:dana@example.com")!),
+                            outcome: .succeeded),
+                    ])
             }
         }
         let coordinator = LookCoordinator(
@@ -343,12 +352,16 @@ private func runAll() async {
         _ = await waitUntil { coordinator.isActing }
         check(coordinator.cancelRunningAct(), "cancelRunningAct returns true while acting")
         let cancelled = await waitUntil {
-            if case .ready(_, .cancelled(let title, let copies)) = coordinator.phase {
-                return title == "Copy address" && copies.count == 1 && copies[0].text == "before cancel"
+            if case .ready(_, .cancelled(let title, let receipts)) = coordinator.phase {
+                return title == "Copy address" && receipts.count == 2
+                    && receipts[0].kind == .copyText(text: "before cancel")
+                    && receipts[0].outcome == .succeeded
+                    && receipts[1].tool == .mailDraft
+                    && receipts[1].outcome == .notOpened
             }
             return false
         }
-        check(cancelled, "Cancelled act preserves prior copy receipts")
+        check(cancelled, "Cancelled act preserves prior copy receipts and marks unlaunched hand-overs notOpened")
         check(!coordinator.cancelRunningAct(), "cancelRunningAct returns false once stopped")
     }
 
@@ -379,7 +392,7 @@ private func runAll() async {
                     fake.actHandler = { _ in
                         do {
                             try await Task.sleep(for: .seconds(5))
-                            return LookTurns.ActResult(reply: "Late", copies: [])
+                            return LookTurns.ActResult(reply: "Late", receipts: [])
                         } catch {
                             actCancelled = true
                             throw error
@@ -443,6 +456,221 @@ private func runAll() async {
         !DeepLinkConsentPolicy.needsPrompt(
             .command(.quit), input: .none, key: "command:quit", allowedKeys: ["command:quit"]),
         "Other deep links still honour stored standing approval")
+
+    // 12. Tier A hand-over tools: calendar_draft_event opens editor; mail_draft closes Look;
+    // declined open_url keeps Look open showing the receipt.
+    do {
+        let fixedStart = Date(timeIntervalSince1970: 1_796_120_400)
+        var drafted: EventDraft?
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        settings.hasAcceptedNotice = true
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [] }
+        fake.actHandler = { _ in
+            LookTurns.ActResult(
+                reply: "Opened the event editor.",
+                receipts: [
+                    LookToolReceipt(
+                        id: 0,
+                        kind: .calendarDraftEvent(
+                            title: "Design Review", start: fixedStart, durationMinutes: 45,
+                            location: "Room 2", notes: "Agenda"),
+                        outcome: .succeeded)
+                ])
+        }
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { true },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: {},
+            openCalendarDraft: { draft in drafted = draft; return true },
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil { if case .ready = coordinator.phase { true } else { false } }
+        coordinator.activate(.customAction("Add event"))
+        let handedOver = await waitUntil { drafted != nil }
+        check(
+            handedOver && drafted == EventDraft(
+                title: "Design Review", durationMinutes: 45, fixedStart: fixedStart,
+                location: "Room 2", notes: "Agenda"),
+            "calendar_draft_event hands over exact EventDraft with fixedStart")
+    }
+
+    do {
+        var closedCount = 0
+        var mailURLs: [URL] = []
+        let mailURL = URL(string: "mailto:dana@example.com?subject=Reply")!
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        settings.hasAcceptedNotice = true
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [] }
+        fake.actHandler = { _ in
+            LookTurns.ActResult(
+                reply: "Drafted.",
+                receipts: [
+                    LookToolReceipt(
+                        id: 0,
+                        kind: .mailDraft(to: ["dana@example.com"], subject: "Reply", url: mailURL),
+                        outcome: .succeeded)
+                ])
+        }
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { true },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: {},
+            closeLookScreen: { closedCount += 1 },
+            openMailDraft: { mailURLs.append($0); return true },
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil { if case .ready = coordinator.phase { true } else { false } }
+        coordinator.activate(.customAction("Draft mail"))
+        let closed = await waitUntil { closedCount == 1 && coordinator.phase == .idle }
+        check(closed && mailURLs == [mailURL], "mail_draft opens mailto URL after turn completes and closes Look")
+    }
+
+    do {
+        var closedCount = 0
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        settings.hasAcceptedNotice = true
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [] }
+        fake.actHandler = { _ in
+            LookTurns.ActResult(
+                reply: "Opening.",
+                receipts: [
+                    LookToolReceipt(
+                        id: 0,
+                        kind: .mapsDirections(destination: "12 Herzl St", url: URL(string: "maps://?daddr=12%20Herzl%20St")!),
+                        outcome: .succeeded)
+                ])
+        }
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { true },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: {},
+            closeLookScreen: { closedCount += 1 },
+            openMapsDirections: { _ in false },
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil { if case .ready = coordinator.phase { true } else { false } }
+        coordinator.activate(.customAction("Directions"))
+        let stayedFailed = await waitUntil {
+            if case .ready(_, .completed(_, _, let receipts)) = coordinator.phase {
+                return receipts.count == 1 && receipts[0].outcome == .failed
+            }
+            return false
+        }
+        check(stayedFailed && closedCount == 0, "Failed post-turn hand-over keeps Look open with failed receipt")
+    }
+
+    do {
+        var closedCount = 0
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        settings.isEnabled = true
+        settings.hasAcceptedNotice = true
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [] }
+        fake.actHandler = { _ in
+            LookTurns.ActResult(
+                reply: "Cancelled.",
+                receipts: [
+                    LookToolReceipt(
+                        id: 0,
+                        kind: .openURL(url: URL(string: "https://example.com")!),
+                        outcome: .declined)
+                ])
+        }
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { true },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: {},
+            closeLookScreen: { closedCount += 1 },
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil { if case .ready = coordinator.phase { true } else { false } }
+        coordinator.activate(.customAction("Open link"))
+        let stayedOpen = await waitUntil {
+            if case .ready(_, .completed(_, _, let receipts)) = coordinator.phase {
+                return receipts.count == 1 && receipts[0].outcome == .declined
+            }
+            return false
+        }
+        check(stayedOpen && closedCount == 0, "Declined open_url keeps Look open with declined receipt")
+    }
+
+    // 18. Timeout after an approved open_url reports .notOpened instead of silently dropping the link.
+    do {
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        var openedURLs: [URL] = []
+        var closedCount = 0
+        settings.isEnabled = true
+        settings.hasAcceptedNotice = true
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [] }
+        fake.actHandler = { _ in
+            throw LookTurns.ActFailure(
+                underlying: LookTurns.Failure.timedOut,
+                receipts: [
+                    LookToolReceipt(
+                        id: 0,
+                        kind: .openURL(url: URL(string: "https://example.com/slow")!),
+                        outcome: .succeeded)
+                ])
+        }
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { true },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: {},
+            closeLookScreen: { closedCount += 1 },
+            openURL: { openedURLs.append($0); return true },
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil { if case .ready = coordinator.phase { true } else { false } }
+        coordinator.activate(.customAction("Open link"))
+        let reportedNotOpened = await waitUntil {
+            if case .ready(_, .failed(_, .timedOut, let receipts)) = coordinator.phase {
+                return receipts.count == 1
+                    && receipts[0].kind == .openURL(url: URL(string: "https://example.com/slow")!)
+                    && receipts[0].outcome == .notOpened
+            }
+            return false
+        }
+        check(
+            reportedNotOpened && openedURLs.isEmpty && closedCount == 0,
+            "Timeout after approved open_url tells the user the link was not opened")
+    }
 }
 
 @main
