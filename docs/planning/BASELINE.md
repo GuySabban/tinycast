@@ -681,6 +681,23 @@ After merging `universal-launcher` with upstream v0.17.0 (PR #19) in, on 2026-11
 | Model purity grep | **Pass.** Nothing |
 | Debug build, `CODE_SIGNING_ALLOWED=NO` | **Pass.** No compiler warnings; only the two AppIntents lines |
 
+## Phase L step 9: the two Look turns
+
+2026-11-30, macOS 26.6.2 VM, Xcode 27 RC (27A266a), Dark mode, global `AppleLanguages` `en-US`.
+
+| Check | On the VM |
+| --- | --- |
+| `./Scripts/run-tests.sh` | 129 of 130 harnesses pass in 146 s. The only failing harness is the pre-existing `NotesEditorTests` (25 assertions in this run, 26 in the baseline). Both new Look harnesses pass. |
+| `./Scripts/lint.sh` | **Pass.** 79 warnings, unchanged from the baseline. |
+| Model purity grep | **Pass.** Nothing. |
+| Debug build, `CODE_SIGNING_ALLOWED=NO` | **Pass.** No new warnings; the final incremental build reports only the known AppIntents metadata warning. |
+
+`LookToolServerTests` connects to the shipped listener over HTTP and exercises authorization,
+non-loopback refusal, typed validation, the ninth call, the deadline and listener shutdown.
+`LookTurnsTests` drives the shipped Codex protocol with an offline fixture, a synthetic image and an
+injected clipboard sink. This does not validate the real Codex endpoint, personal MCP process and
+network isolation, actual pasteboard/history, timings or on-disk traces on the owner's Mac.
+
 ## Repository
 
 On 2026-11-13 the clone was arranged as `RISKS_AND_DECISIONS.md` section 4 describes. `upstream` is

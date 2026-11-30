@@ -1,0 +1,202 @@
+import Foundation
+
+@MainActor
+final class AppSettings {
+    var clipboardDisabledApps: Set<String> = []
+}
+
+enum Permissions {
+    static func ensureAccessibility() -> Bool { false }
+}
+
+@main
+@MainActor
+struct LookTurnsTests {
+    static func main() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "LookTurnsTests-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appending(path: "codex")
+        try Data(fakeCodex.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let audit = directory.appending(path: "audit")
+        let image = AIImage(data: Data([1, 2, 3]), mimeType: "image/png")
+        let context = LookPrompt.Context(
+            appName: "Test App", bundleID: "test.app", windowTitle: "Test Window",
+            date: Date(), timeZone: .gmt, language: "en-US", tools: [.openURL])
+        var clipboard: [String] = []
+
+        func turns(_ mode: String, duration: Duration = .seconds(10)) -> LookTurns {
+            LookTurns(
+                image: image, context: context, model: "test-model",
+                launch: .init(commandPath: executable.path, environment: ["LOOK_MODE": mode, "LOOK_AUDIT": audit.path]),
+                supportDirectory: directory, copy: { clipboard.append($0); return true }, actDuration: duration)
+        }
+
+        let look = turns("normal")
+        let suggestions = try await look.suggest()
+        try expect(suggestions.map(\.title) == ["Copy test"], "Parses a tool-free suggest reply")
+        let result = try await look.act(.suggestion(suggestions[0]))
+        try expect(result.reply == "Copy complete." && result.copies == [true], "Returns act text and copy receipt")
+        try expect(clipboard == ["Copied שלום"], "Typed copy through a separate ephemeral Codex thread")
+        do {
+            _ = try await look.act(.custom("Try again"))
+            throw Failure(message: "A second act spent another Look budget")
+        } catch LookTurns.Failure.alreadyStarted { }
+        let successfulTurns = try auditLines(audit)
+        try expect(successfulTurns.count == 2 && Set(successfulTurns).count == 2, "Different processes for suggest and act")
+
+        for unsafe in ["endpoint", "account", "provider", "mcp-list", "mcp-name"] {
+            var refused = false
+            do { _ = try await turns(unsafe).suggest() } catch { refused = true }
+            try expect(refused, "Refuses \(unsafe)")
+        }
+        let afterUnsafe = try auditLines(audit)
+        try expect(afterUnsafe == successfulTurns, "Never sends an image after failed endpoint or MCP guards")
+
+        let cancellation = Task { try await turns("hold").act(.custom("Copy test")) }
+        do {
+            try await waitForUpload(audit, count: 3)
+        } catch {
+            cancellation.cancel()
+            throw error
+        }
+        cancellation.cancel()
+        do {
+            _ = try await cancellation.value
+            throw Failure(message: "Cancelled turn returned a result")
+        } catch is CancellationError { }
+        try expect(clipboard.count == 1, "Cancellation does not copy")
+
+        do {
+            _ = try await turns("hold", duration: .seconds(1)).act(.custom("Copy test"))
+            throw Failure(message: "Timed-out turn returned a result")
+        } catch LookTurns.Failure.timedOut { }
+        try expect(clipboard.count == 1, "Timeout does not copy")
+        print("LookTurnsTests passed")
+    }
+
+    private struct Failure: Error { let message: String }
+
+    private static func expect(_ condition: Bool, _ message: String) throws {
+        guard condition else { throw Failure(message: message) }
+    }
+
+    private static func auditLines(_ audit: URL) throws -> [Substring] {
+        try String(contentsOf: audit, encoding: .utf8).split(separator: "\n")
+    }
+
+    private static func waitForUpload(_ audit: URL, count: Int) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while ContinuousClock.now < deadline {
+            if try auditLines(audit).count >= count { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw Failure(message: "Fixture did not receive turn/start")
+    }
+
+    private static let fakeCodex = #"""
+        #!/usr/bin/python3
+        import json, os, sys, urllib.request
+        mode = os.environ['LOOK_MODE']
+        flags = set(sys.argv[1:])
+        assert 'model_provider="openai"' in flags and 'web_search="disabled"' in flags
+        assert 'features.shell_tool=false' in flags and 'features.plugins=false' in flags
+        if sys.argv[-1] == '--json':
+            if mode == 'mcp-list':
+                print('not a listing')
+            else:
+                name = 'unsafe name' if mode == 'mcp-name' else 'personal'
+                print(json.dumps([{'name': name}]))
+            sys.exit(0)
+        assert sys.argv[-1] == 'app-server' and 'mcp_servers.personal.enabled=false' in flags
+        prefix = 'mcp_servers.tinycast-look.'
+        act = prefix + 'enabled=true' in flags
+        assert act == any(argument.startswith(prefix) for argument in flags)
+        if act:
+            assert prefix + 'default_tools_approval_mode="prompt"' in flags
+            assert '127.0.0.1' in os.environ['NO_PROXY'].split(',')
+            def config(name):
+                key = prefix + name + '='
+                return json.loads(next(arg[len(key):] for arg in flags if arg.startswith(key)))
+            url = config('url')
+            token = os.environ[config('bearer_token_env_var')]
+            assert url.startswith('http://127.0.0.1:') and not any(token in flag for flag in flags)
+        policy = 'untrusted' if act else 'never'
+        thread = 'thread-' + str(os.getpid())
+
+        def send(value):
+            print(json.dumps(value), flush=True)
+
+        def note(method, **params):
+            send({'method': method, 'params': dict(params, threadId=thread)})
+
+        def approval(server, tool):
+            send({'method':'mcpServer/elicitation/request', 'id':'approve', 'params':{
+                'serverName':server, 'threadId':thread,
+                '_meta':{'codex_approval_kind':'mcp_tool_call', 'tool_name':tool}}})
+            return json.loads(sys.stdin.readline())['result']['action']
+
+        while True:
+            line = sys.stdin.readline()
+            if not line:
+                break
+            call = json.loads(line)
+            method = call['method']
+            params = call.get('params', {})
+            if method == 'initialized':
+                continue
+            if method == 'initialize':
+                reply = {}
+            elif method == 'account/read':
+                reply = {'account':{'type':'apiKey' if mode == 'account' else 'chatgpt'}}
+            elif method == 'config/read':
+                reply = {'config':{'model_provider':'openai', 'chatgpt_base_url': 'https://chatgpt.com/backend-api/'},
+                         'origins':{}}
+                if mode == 'endpoint':
+                    reply['config']['chatgpt_base_url'] = 'https://example.invalid/'
+            elif method == 'configRequirements/read':
+                reply = {'requirements':None}
+            elif method == 'thread/start':
+                assert params['model'] == 'test-model' and params['approvalPolicy'] == policy
+                assert params['sandbox'] == 'read-only' and params['ephemeral'] is True
+                assert params['config']['web_search'] == 'disabled'
+                reply = {'thread':{'id':thread}, 'modelProvider':'custom' if mode == 'provider' else 'openai'}
+            elif method == 'turn/start':
+                assert params['threadId'] == thread and params['approvalPolicy'] == policy
+                assert params['sandboxPolicy'] == {'type':'readOnly', 'networkAccess':False}
+                assert params['input'][1] == {'type':'image', 'url':'data:image/png;base64,AQID'}
+                prompt = params['input'][0]['text']
+                assert 'Test Window' in prompt and 'copy_text' in prompt and 'open_url' not in prompt
+                with open(os.environ['LOOK_AUDIT'], 'a') as audit:
+                    audit.write(thread + '\n')
+                turn = {'id':'test-turn'}
+                send({'id':call['id'], 'result':{'turn':turn}})
+                note('turn/started', turn=turn)
+                if mode == 'hold':
+                    continue
+                assert approval('personal', 'copy_text') == 'decline'
+                assert approval('tinycast-look', 'open_url') == 'decline'
+                assert approval('tinycast-look', 'copy_text') == ('accept' if act else 'decline')
+                if act:
+                    assert 'Chosen action' in prompt and 'Copy test' in prompt
+                    body = {'jsonrpc':'2.0', 'id':1, 'method':'tools/call',
+                            'params':{'name':'copy_text', 'arguments':{'text':'Copied שלום'}}}
+                    request = urllib.request.Request(url, data=json.dumps(body).encode(),
+                        headers={'Authorization':'Bearer ' + token, 'Content-Type':'application/json'})
+                    result = json.load(urllib.request.urlopen(request, timeout=2))['result']
+                    assert result['isError'] is False
+                    answer = 'Copy complete.'
+                else:
+                    assert 'Suggest up to three' in prompt
+                    answer = json.dumps({'suggestions':[{'title':'Copy test', 'symbol':'doc.on.doc', 'detail':'Copies it.'}]})
+                note('item/agentMessage/delta', delta=answer)
+                note('turn/completed', turn=dict(turn, status='completed'))
+                continue
+            elif method == 'turn/interrupt':
+                reply = {}
+            else:
+                raise RuntimeError(method)
+            send({'id':call['id'], 'result':reply})
+        """#
+}

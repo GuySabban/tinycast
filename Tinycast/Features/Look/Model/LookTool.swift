@@ -156,7 +156,10 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .copyText:
             Self.objectSchema(
-                properties: ["text": .object(["type": .string("string")])],
+                properties: ["text": .object([
+                    "type": .string("string"), "description": .string("Plain text to put on the clipboard."),
+                    "minLength": .number(1), "maxLength": .number(Double(Self.copyTextLimit)),
+                ])],
                 required: ["text"])
         case .calendarDraftEvent, .calendarCreateEvent:
             Self.objectSchema(
