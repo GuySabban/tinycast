@@ -237,6 +237,9 @@ struct LookTests {
         let persian = #"{"suggestions":[{"title":"\u200Cمی\u200Cخواهم\u200C\u200F","symbol":"link","detail":"A title."}]}"#
         expect(LookSuggestion.parse(persian).map(\.title) == ["می\u{200C}خواهم"],
                "keeps Persian joining semantics, not standalone joiners or bidi controls")
+        let titlePrefix = String(repeating: "ب", count: LookSuggestion.titleLimit - 2)
+        expect(LookSuggestion.cleaned(titlePrefix + "\u{200C}ببب", limit: LookSuggestion.titleLimit)
+            == titlePrefix + "…", "truncation cannot leave a dangling ZWNJ")
     }
 
     // MARK: - LookTool schemas, tiers, validation

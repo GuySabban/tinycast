@@ -142,6 +142,7 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
             graphemeCount += 1
             scalarCount += charScalars
         }
+        if result.unicodeScalars.last == zeroWidthNonJoiner { result.unicodeScalars.removeLast() }
         let trimmed = result.trimmingCharacters(in: .whitespaces)
         return trimmed.unicodeScalars.contains(where: LookTextVisibility.isVisibleBase) ? trimmed + "…" : ""
     }
@@ -166,7 +167,8 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
     }
 
     private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.properties.generalCategory {
+        guard LookTextVisibility.isVisibleBase(scalar) else { return false }
+        return switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: true
         default: false
         }
