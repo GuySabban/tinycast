@@ -61,6 +61,8 @@ struct DialogView: View {
                     SnippetArgumentFields(
                         state: arguments, onSubmit: { onChoose(request.defaultIndex) })
                 case .clipboardText(let state): ClipboardEditField(state: state)
+                case .details(let caption, let rows):
+                    DialogDetailRows(caption: caption, rows: rows, maxHeight: maxMessageHeight)
                 case nil: EmptyView()
                 }
             }
@@ -94,7 +96,7 @@ struct DialogView: View {
 
     /// AppKit gives first focus to the leading key view, but the ring must sit on ↵'s button.
     private func redirectFirstFocus(_ action: Int?) {
-        guard request.accessory == nil, action != nil, !tookFirstFocus else { return }
+        guard !request.hasControl, action != nil, !tookFirstFocus else { return }
         tookFirstFocus = true
         focusedAction = request.defaultIndex
     }

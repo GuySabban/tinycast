@@ -322,9 +322,10 @@ final class AppCore {
                     confirmRole: .standard)
             },
             confirmChange: { [unowned self] request in
-                await self.confirm(
-                    title: request.title, message: request.message, symbol: request.symbol,
-                    confirmTitle: request.confirmTitle, tone: .neutral, confirmRole: .standard)
+                await self.dialogs.confirm(
+                    title: request.title, caption: request.caption,
+                    details: request.fields.map { DialogDetail(label: $0.label, value: $0.value) },
+                    symbol: request.symbol, confirmTitle: request.confirmTitle)
             },
             createCalendarEvent: { [unowned self] title, start, minutes, location, notes in
                 self.calendarStore.createEvent(

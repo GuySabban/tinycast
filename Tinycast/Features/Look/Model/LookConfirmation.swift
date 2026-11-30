@@ -30,23 +30,27 @@ struct LookConfirmation: Equatable, Sendable {
         }
         switch invocation {
         case .reminderCreate(let title, let due, let notes):
-            tool = .reminderCreate
+            let tool = LookTool.reminderCreate
+            self.tool = tool
             self.title = String(localized: "Create this reminder?")
             confirmTitle = String(localized: "Create Reminder")
             symbol = "checklist"
             fields = [
+                Field(label: String(localized: "Tool"), value: tool.rawValue),
                 Field(label: String(localized: "Title"), value: title),
                 Field(label: String(localized: "Due"), value: due.map(date) ?? none),
                 Field(label: String(localized: "Notes"), value: notes ?? none),
             ]
         case .calendarCreateEvent(let title, let start, let durationMinutes, let location, let notes):
-            tool = .calendarCreateEvent
+            let tool = LookTool.calendarCreateEvent
+            self.tool = tool
             self.title = String(localized: "Save this event to your calendar?")
             confirmTitle = String(localized: "Save Event")
             symbol = "calendar.badge.plus"
             let length = Duration.seconds(durationMinutes * 60)
                 .formatted(.units(allowed: [.hours, .minutes], width: .wide).locale(locale))
             fields = [
+                Field(label: String(localized: "Tool"), value: tool.rawValue),
                 Field(label: String(localized: "Title"), value: title),
                 Field(label: String(localized: "Starts"), value: date(start)),
                 Field(
@@ -61,15 +65,7 @@ struct LookConfirmation: Equatable, Sendable {
         }
     }
 
-    /// Continuation lines are indented so text inside a value cannot pose as another field.
-    var message: String {
-        let header = String(localized: "Look's AI asked for this. Nothing happens unless you confirm.")
-        let toolLine = String(localized: "Tool") + ": " + tool.rawValue
-        let lines = fields.map { field in
-            let parts = field.value.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            guard parts.count > 1 else { return "\(field.label): \(field.value)" }
-            return "\(field.label):\n" + parts.map { "    " + $0 }.joined(separator: "\n")
-        }
-        return ([header, "", toolLine] + lines).joined(separator: "\n")
+    var caption: String {
+        String(localized: "Look's AI asked for this. Nothing happens unless you confirm.")
     }
 }

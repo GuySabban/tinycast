@@ -121,6 +121,8 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
     static let destinationLimit = 300
     static let notesLimit = 2_000
     static let draftNotesLimit = 280
+    static let changeNotesLimit = 500
+    static let changeNotesMaxLines = 8
     static let draftNotesMaxLines = 4
     static let subjectLimit = 200
     static let bodyLimit = 8_000
@@ -282,8 +284,13 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
             let duration = try optionalInt(
                 "duration_minutes", in: fields, range: Self.durationRange) ?? Self.defaultDurationMinutes
             let location = try optionalSingleLine("location", in: fields, max: Self.locationLimit, allowEmpty: true)
-            let maxNotes = self == .calendarDraftEvent ? Self.draftNotesLimit : Self.notesLimit
-            let notes = try optionalMultiline("notes", in: fields, max: maxNotes)
+            if self == .calendarCreateEvent {
+                try requireShowable("title", title)
+                try requireShowable("location", location)
+            }
+            let notes = self == .calendarDraftEvent
+                ? try optionalMultiline("notes", in: fields, max: Self.draftNotesLimit)
+                : try confirmedNotes(in: fields)
             if self == .calendarDraftEvent, let notes {
                 let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
@@ -320,8 +327,9 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
 
         case .reminderCreate:
             let title = try requiredSingleLine("title", in: fields, max: Self.titleLimit)
+            try requireShowable("title", title)
             let due = try optionalDate("due", in: fields, now: now)
-            let notes = try optionalMultiline("notes", in: fields, max: Self.notesLimit)
+            let notes = try confirmedNotes(in: fields)
             return .reminderCreate(title: title, due: due, notes: notes)
 
         case .calendarRead:
@@ -424,6 +432,40 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
             throw .invalidCharacters(field: field)
         }
         return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Notes a confirmation shows are saved as shown: trimmed, short enough to fit, nothing invisible.
+    private func confirmedNotes(in fields: [String: JSONValue]) throws(ValidationError) -> String? {
+        guard let raw = try optionalMultiline("notes", in: fields, max: Self.changeNotesLimit) else {
+            return nil
+        }
+        let notes = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard notes.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+            <= Self.changeNotesMaxLines
+        else { throw .valueOutOfRange(field: "notes") }
+        try requireShowable("notes", notes)
+        return notes
+    }
+
+    /// Refuses text a dialog cannot show honestly: invisible characters and runs of blank padding.
+    private func requireShowable(_ field: String, _ text: String?) throws(ValidationError) {
+        var blanks = 0
+        for scalar in (text ?? "").unicodeScalars {
+            if scalar.properties.generalCategory == .format || scalar == "\t" {
+                throw .invalidCharacters(field: field)
+            }
+            let isBlank = scalar.properties.isWhitespace
+                || (!LookTextVisibility.isVisibleBase(scalar) && !Self.isMark(scalar))
+            blanks = isBlank && !CharacterSet.newlines.contains(scalar) ? blanks + 1 : 0
+            if blanks > 1 { throw .invalidCharacters(field: field) }
+        }
+    }
+
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark: true
+        default: false
+        }
     }
 
     private func requiredMultiline(

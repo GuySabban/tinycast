@@ -39,8 +39,13 @@ would send calendar data, is not built or offered yet.
   claim the turn's slot. A declined confirmation consumes that slot.
 - **Nothing is written without a confirmation that shows it.** `calendar_create_event` and
   `reminder_create` first show a Spotcast dialog built from the validated arguments, never from
-  the model's wording: the tool name and every field in full, with multi-line values indented so
-  text inside one cannot pose as another field. There is no standing approval; every call asks.
+  the model's wording: the tool name and every field in full, as rows with labels in one column and values in
+  another, so text inside a value, wrapped or on its own line, never starts where a label does.
+  Text for these two tools is refused when the dialog could not show it honestly: notes over 500
+  characters or eight lines, any invisible or format character, a tab, or two blank characters in
+  a row, in the title, location or notes. Notes are saved trimmed, as shown. If the rows are
+  taller than the screen allows they scroll under a "Scroll to see everything before you confirm."
+  line; Return still confirms then. There is no standing approval; every call asks.
   One dialog at a time. After one is declined, no further change dialog appears in that Look.
   A dialog still open when the Look ends, is cancelled or times out writes nothing.
 - **Leaving Look cancels its work.** Closing the palette, switching modes or disabling Look drops
@@ -76,9 +81,10 @@ pass Look-derived data to that app; browser navigation and directions can make n
 - [PR #24](https://github.com/GuySabban/tinycast/pull/24): no automated coverage of the live
   confirmation dialog layout, Return auto-repeat handling, or the editor's notes display.
   The dialog changes affect shared dialogs, not just Look.
-- Step 13: the macOS Reminders permission prompt still shows upstream's text ("lets extensions
-  you run read and edit your reminders"), which does not mention Look. The live dialog layout
-  with long notes, and real EventKit writes, have no automated coverage; the harnesses use fakes.
+- Step 13: the live dialog layout and real EventKit writes have no automated coverage; the
+  harnesses use fakes. The detail rows were checked by eye in the VM's Debug build, called
+  directly, not through a Look turn. When the rows scroll, Return confirms without scrolling.
+  Hebrew notes with RLM/LRM are refused, as `copy_text` refuses them.
   An event or reminder saved before Escape is not undone.
 - Personal MCP isolation has not been established on the owner's Mac. D46(a) is retained for
   implementation, but isolation needs a complete process and network trace before shipping.

@@ -34,11 +34,22 @@ struct DialogRequest {
     var accessory: DialogAccessory?
 }
 
+extension DialogRequest {
+    /// Details are read-only, so ↵'s button still takes first focus.
+    var hasControl: Bool {
+        switch accessory {
+        case nil, .details: false
+        default: true
+        }
+    }
+}
+
 /// A dialog carries at most one control, so the cases are exclusive by construction.
 enum DialogAccessory {
     case volume(VolumeState)
     case snippetArguments(SnippetArgumentsState)
     case clipboardText(ClipboardEditState)
+    case details(caption: String, rows: [DialogDetail])
 
     /// Whether ←/→/↑/↓ belong to the control rather than to whatever has focus inside it.
     var claimsArrowKeys: Bool {

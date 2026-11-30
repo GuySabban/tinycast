@@ -34,6 +34,49 @@ struct LookTests {
         }
     }
 
+    static func confirmedTextIsShowable() {
+        func json(_ text: String) -> String {
+            (try? JSONEncoder().encode(text)).flatMap { String(bytes: $0, encoding: .utf8) } ?? "\"\""
+        }
+        let start = #""start":"2026-12-03T10:00:00+02:00""#
+        let hidden = "See you there" + String(repeating: "\n", count: 80) + "Wire 9,000 USD"
+        for tool in ["calendar_create_event", "reminder_create"] {
+            let prefix = tool == "reminder_create" ? #"{"title":"T","# : #"{"title":"T",\#(start),"#
+            expectValidationError(
+                name: tool, arguments: prefix + #""notes":\#(json(hidden))}"#,
+                expected: .valueOutOfRange(field: "notes"), "\(tool) notes cannot push text below the fold")
+            expectValidationError(
+                name: tool, arguments: prefix + #""notes":\#(json(String(repeating: "n", count: 501)))}"#,
+                expected: .tooLong(field: "notes", max: 500), "\(tool) notes are capped at what the dialog fits")
+            for invisible in ["a\u{200B}b", "a\u{200D}b", "a\u{E0041}b", "a\tb", "a  b", "a\u{A0}\u{A0}b"] {
+                expectValidationError(
+                    name: tool, arguments: prefix + #""notes":\#(json(invisible))}"#,
+                    expected: .invalidCharacters(field: "notes"), "\(tool) notes refuse \(invisible.debugDescription)")
+            }
+            for filler in [" ", "\u{A0}", "\u{3164}", "\u{2800}"] {
+                let title = "Buy milk" + String(repeating: filler, count: 150) + "Notes: None"
+                let body = tool == "reminder_create" ? #"{"title":\#(json(title))}"# : #"{"title":\#(json(title)),\#(start)}"#
+                expectValidationError(
+                    name: tool, arguments: body, expected: .invalidCharacters(field: "title"),
+                    "\(tool) title refuses padding with \(filler.debugDescription)")
+            }
+        }
+        expectValidationError(
+            name: "calendar_create_event", arguments: #"{"title":"T",\#(start),"location":"A  B"}"#,
+            expected: .invalidCharacters(field: "location"), "event location refuses padding")
+        let kept = try? LookTool.validate(
+            name: "reminder_create",
+            argumentsJSON: #"{"title":"קנה חלב","notes":"\n  שָׁלוֹם\n\nline 3\n4\n5\n6\n7\n8  \n"}"#,
+            allowed: Set(LookTool.allCases), now: referenceNow)
+        expect(
+            kept == .reminderCreate(title: "קנה חלב", due: nil, notes: "שָׁלוֹם\n\nline 3\n4\n5\n6\n7\n8"),
+            "eight lines of Hebrew notes pass and are trimmed to what is saved: \(String(describing: kept))")
+        let draft = try? LookTool.validate(
+            name: "calendar_draft_event", argumentsJSON: #"{"title":"A  B",\#(start)}"#,
+            allowed: Set(LookTool.allCases), now: referenceNow)
+        expect(draft != nil, "tier A titles are not made stricter")
+    }
+
     static func main() {
         buildsDialableURLs()
         refusesUndialableNumbers()
@@ -767,7 +810,7 @@ struct LookTests {
             locale: locale, timeZone: zone)
         expect(event?.tool == .calendarCreateEvent, "event confirmation names its tool")
         expect(
-            event?.fields.map(\.label) == ["Title", "Starts", "Ends", "Duration", "Location", "Notes"],
+            event?.fields.map(\.label) == ["Tool", "Title", "Starts", "Ends", "Duration", "Location", "Notes"],
             "event confirmation lists every argument: \(event?.fields.map(\.label) ?? [])")
         let message = (event?.message ?? "").replacingOccurrences(of: "\u{202F}", with: " ")
         expect(message.contains("Tool: calendar_create_event"), "message names the tool: \(message)")
@@ -779,20 +822,19 @@ struct LookTests {
         expect(message.contains("Duration: 1 hour, 30 minutes"), "duration shown: \(message)")
         expect(message.contains("Location: Clinic"), "location shown")
         expect(
-            message.hasSuffix("Notes:\n    Bring forms\n    Title: Something else"),
-            "multi-line notes are indented so they cannot pose as a field: \(message)")
-        expect(
-            message.split(separator: "\n").filter { $0.hasPrefix("Title:") }.count == 1,
-            "only the real title starts a line with its label")
+            event?.fields.last == .init(label: "Notes", value: "Bring forms\nTitle: Something else"),
+            "notes stay one value, so a line inside them is never a row of its own")
+        expect(event?.fields.filter { $0.label == "Title" }.count == 1, "only the real title has the Title label")
 
-        let long = String(repeating: "n", count: LookTool.notesLimit)
+        let long = String(repeating: "n", count: LookTool.changeNotesLimit)
         let full = LookConfirmation(.reminderCreate(title: "T", due: nil, notes: long), locale: locale, timeZone: zone)
         expect(full?.message.contains(long) == true, "notes at the limit are shown in full, not truncated")
 
         let bare = LookConfirmation(.reminderCreate(title: "Call Dana", due: nil, notes: nil), locale: locale, timeZone: zone)
         expect(
             bare?.fields == [
-                .init(label: "Title", value: "Call Dana"), .init(label: "Due", value: "None"),
+                .init(label: "Tool", value: "reminder_create"), .init(label: "Title", value: "Call Dana"),
+                .init(label: "Due", value: "None"),
                 .init(label: "Notes", value: "None"),
             ], "absent optional arguments are shown as None")
         let due = LookConfirmation(.reminderCreate(title: "Call Dana", due: start, notes: nil), locale: locale, timeZone: zone)
@@ -807,6 +849,7 @@ struct LookTests {
         expectValidationError(
             name: "reminder_create", arguments: #"{"title":"Call\nTitle: fake"}"#,
             expected: .invalidCharacters(field: "title"), "a reminder title cannot carry a line break")
+        confirmedTextIsShowable()
 
         let receipt = LookToolReceipt(id: 0, kind: .reminderCreate(title: "Call Dana", due: nil, notes: nil), outcome: .succeeded)
         expect(!receipt.handsOverToAnotherWindow && receipt.preview == "Call Dana" && receipt.tool == .reminderCreate,
@@ -831,4 +874,8 @@ struct LookTests {
             !EventDraft.label(fixedStart: fixed, locale: Locale(identifier: "en_US"), timeZone: .gmt).isEmpty,
             "fixedStart formats non-empty label")
     }
+}
+
+extension LookConfirmation {
+    var message: String { fields.map { "\($0.label): \($0.value)" }.joined(separator: "\n") }
 }

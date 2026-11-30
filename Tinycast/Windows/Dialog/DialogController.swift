@@ -31,6 +31,20 @@ final class DialogController: NSObject, NSWindowDelegate {
         return await present(request) == 0
     }
 
+    /// A confirmation whose facts sit in label and value columns instead of one block of text.
+    func confirm(
+        title: String, caption: String, details: [DialogDetail], symbol: String, confirmTitle: String
+    ) async -> Bool {
+        let request = DialogRequest(
+            title: title, message: nil, symbol: symbol, tone: .neutral,
+            actions: [
+                DialogAction(title: confirmTitle, role: .standard),
+                DialogAction(title: String(localized: "Cancel"), role: .cancel)
+            ],
+            defaultIndex: 0, cancelIndex: 1, accessory: .details(caption: caption, rows: details))
+        return await present(request) == 0
+    }
+
     /// More than two ways forward; `options` is in dispatch order and the last one is the cancel.
     func choose(
         title: String, message: String?, symbol: String?, tone: DialogTone,
@@ -175,6 +189,8 @@ final class DialogController: NSObject, NSWindowDelegate {
             return metrics.size.dialogCompactWidth
         case .snippetArguments, .clipboardText:
             return metrics.size.dialogWidth
+        case .details:
+            return max(metrics.size.dialogWidth, 520)
         }
     }
 

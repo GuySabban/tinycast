@@ -113,7 +113,12 @@ One existing upstream file changed: `Tinycast/App/AppCore.swift` (`lookCoordinat
 `lookReminders` writer and four `toolHandlers` (`confirmChange` via `DialogController`,
 `createCalendarEvent` via `CalendarStore.createEvent`, `requestReminderAccess`, `createReminder`),
 about 16 lines, with no restructuring. `Scripts/run-tests.sh` compiles the new
-`LookConfirmation.swift` into the Look harness source list. `Localizable.xcstrings` gained 15 strings.
+`LookConfirmation.swift` into the Look harness source list. `Localizable.xcstrings` gained 16 strings.
+The dialog gained read-only detail rows, additively: a `details` case on `DialogAccessory` and
+`hasControl` in `DialogRequest.swift`, a `confirm(title:caption:details:…)` and a width case in
+`DialogController.swift`, two lines in `DialogView.swift`, and the new fork-owned
+`Tinycast/Windows/Dialog/DialogDetailRows.swift`. The Reminders permission text in `Info.plist` and
+`InfoPlist.xcstrings` now also names Look.
 Everything else is in fork-owned files under `Tinycast/Features/Look/` and `Tests/Look*`.
 
 ## Merges
