@@ -49,7 +49,7 @@ acts through tools (`LOOK.md`); they describe a design that waits for his approv
 | T24 | A tool call carries hostile arguments (a link, a recipient, a date) | A fixed schema per tool, validated in Spotcast; only `http` and `https` in `open_url`, shown in full and opened on Return; drafts are unsent; arguments are never joined into a command (`LOOK.md` section 7) |
 | T25 | A capture outlives its use | In memory only, passed to the route as a data URL, dropped when the Look closes; nothing logged (`LOOK.md` section 3.5) |
 | T26 | The Screen Recording grant is used by other code | No capture API in the extension runtime; merge checklist searches for capture APIs; the grant's breadth stated in Settings (`LOOK.md` section 2.4) |
-| T27 | A link from another app starts a capture | `.look` requires deep-link consent |
+| T27 | A link from another app starts a capture | `.look` requires deep-link consent on every link: no "Always Allow" option is offered and any previously stored standing approval is ignored (stricter default taken pending the owner; other deep links keep their behaviour) |
 | T28 | The model does more than the person picked, or the wrong thing (wrong recipient, wrong day) | Hand-over tools end in a window the person finishes; changing tools ask with the real arguments; each call is listed on the Look screen; no standing approval |
 | T29 | Screen content leaves through a tool's arguments (a URL's query, a draft's recipient, an invitee) | `open_url` shows the whole URL and needs Return; drafts and draft events are unsent and have no invitees; sending tools are tier B |
 | T30 | Another local process calls Look's tool server | Loopback only, a random bearer token per turn, alive only during an act turn, refuses calls once the turn ends |

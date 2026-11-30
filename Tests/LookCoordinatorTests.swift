@@ -424,10 +424,25 @@ private func runAll() async {
         }
     }
 
-    // 11. Deep-link consent policy requires consent for Look.
+    // 11. Deep-link consent policy requires consent every time for Look (no standing approval),
+    // while other commands keep their standing-approval behaviour.
     check(
         DeepLinkConsentPolicy.requiresConsent(.command(.look)),
         "Deep-link consent required for CommandID.look")
+    check(
+        !DeepLinkConsentPolicy.allowsStandingApproval(.command(.look)),
+        "Look deep link never offers Always Allow")
+    check(
+        DeepLinkConsentPolicy.needsPrompt(
+            .command(.look), input: .none, key: "command:look", allowedKeys: ["command:look"]),
+        "Previously stored standing approval is ignored for Look")
+    check(
+        DeepLinkConsentPolicy.allowsStandingApproval(.command(.quit)),
+        "Other deep links still allow standing approval")
+    check(
+        !DeepLinkConsentPolicy.needsPrompt(
+            .command(.quit), input: .none, key: "command:quit", allowedKeys: ["command:quit"]),
+        "Other deep links still honour stored standing approval")
 }
 
 @main

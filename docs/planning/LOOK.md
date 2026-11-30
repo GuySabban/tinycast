@@ -438,7 +438,9 @@ accepted option (a), with the following limits:
   between the hotkey and the suggestions.
 - **The Look screen names the provider** on every Look, in the footer.
 - **The hotkey is the consent.** Nothing is captured or sent on a timer, at launch, or by a link
-  from another app without deep-link consent (T27, unchanged).
+  from another app without deep-link consent (T27). As the stricter default pending the owner, the
+  Look deep link asks every time: "Always Allow" is not offered for it and any previously stored
+  standing approval is ignored, while other deep links keep their behaviour.
 - **What may be on screen** when the hotkey is pressed: passwords shown in clear, messages, bank
   pages. Spotcast cannot tell; the notice says so. A list of apps whose windows are left out of the
   capture is possible with ScreenCaptureKit and is offered as a later option, not planned.
