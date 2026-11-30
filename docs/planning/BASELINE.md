@@ -672,6 +672,15 @@ Same kind of Devin macOS VM: macOS 26.6.2, Xcode 27 RC, Dark mode, `AppleLanguag
 The live capture is opt-in because it needs Screen Recording for the process running the suite.
 The VM has no Retina display, so the scale-2 path is covered only by `LookTests`.
 
+After merging `universal-launcher` with upstream v0.17.0 (PR #19) in, on 2026-11-30:
+
+| Check | On the VM |
+| --- | --- |
+| `./Scripts/run-tests.sh` | 127 of 128 pass in 136 s. `NotesEditorTests` fails 26 checks, as PR #19 recorded on plain v0.17.0 |
+| `./Scripts/lint.sh` | **Pass.** 79 warnings, PR #19's count; step 7 adds none |
+| Model purity grep | **Pass.** Nothing |
+| Debug build, `CODE_SIGNING_ALLOWED=NO` | **Pass.** No compiler warnings; only the two AppIntents lines |
+
 ## Repository
 
 On 2026-11-13 the clone was arranged as `RISKS_AND_DECISIONS.md` section 4 describes. `upstream` is
