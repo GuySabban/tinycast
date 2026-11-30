@@ -37,7 +37,8 @@ struct LookTurnsTests {
         let suggestions = try await look.suggest()
         try expect(suggestions.map(\.title) == ["Copy test"], "Parses a tool-free suggest reply")
         let result = try await look.act(.suggestion(suggestions[0]))
-        try expect(result.reply == "Copy complete." && result.copies == [true], "Returns act text and copy receipt")
+        try expect(result.reply == "Copy complete.", "Returns act reply")
+        try expect(result.copies == [.init(text: "Copied שלום", copied: true)], "Returns exact copy receipt")
         try expect(clipboard == ["Copied שלום"], "Typed copy through a separate ephemeral Codex thread")
         do {
             _ = try await look.act(.custom("Try again"))
@@ -58,9 +59,9 @@ struct LookTurnsTests {
         let afterUnsafe = try auditLines(audit)
         try expect(afterUnsafe == successfulTurns, "Never sends an image after failed endpoint or MCP guards")
 
-        let cancellation = Task { try await turns("hold").act(.custom("Copy test")) }
+        let cancellation = Task { try await turns("copy-loop").act(.custom("Copy test")) }
         do {
-            try await waitForUpload(audit, count: 3)
+            try await waitForCopies { clipboard.count >= 3 }
         } catch {
             cancellation.cancel()
             throw error
@@ -69,14 +70,28 @@ struct LookTurnsTests {
         do {
             _ = try await cancellation.value
             throw Failure(message: "Cancelled turn returned a result")
-        } catch is CancellationError { }
-        try expect(clipboard.count == 1, "Cancellation does not copy")
+        } catch let failure as LookTurns.ActFailure {
+            try expect(failure.underlying is CancellationError, "Preserves cancellation")
+            try expect(failure.copies.count >= 2, "Fixture copied before cancellation")
+            try expect(failure.copies == clipboard.dropFirst().map { .init(text: $0, copied: true) },
+                       "Cancellation returns all completed copies")
+        }
+        let afterCancellation = clipboard.count
+        try await Task.sleep(for: .milliseconds(150))
+        try expect(clipboard.count == afterCancellation, "Cancellation does not allow later copies")
 
         do {
-            _ = try await turns("hold", duration: .seconds(1)).act(.custom("Copy test"))
+            _ = try await turns("copy-loop", duration: .seconds(1)).act(.custom("Copy test"))
             throw Failure(message: "Timed-out turn returned a result")
-        } catch LookTurns.Failure.timedOut { }
-        try expect(clipboard.count == 1, "Timeout does not copy")
+        } catch let failure as LookTurns.ActFailure {
+            guard case LookTurns.Failure.timedOut = failure.underlying else { throw failure }
+            try expect(!failure.copies.isEmpty, "Fixture copied before timeout")
+            try expect(failure.copies == clipboard.dropFirst(afterCancellation).map { .init(text: $0, copied: true) },
+                       "Timeout returns all completed copies")
+        }
+        let afterTimeout = clipboard.count
+        try await Task.sleep(for: .milliseconds(150))
+        try expect(clipboard.count == afterTimeout, "Timeout does not allow later copies")
         print("LookTurnsTests passed")
     }
 
@@ -90,18 +105,18 @@ struct LookTurnsTests {
         try String(contentsOf: audit, encoding: .utf8).split(separator: "\n")
     }
 
-    private static func waitForUpload(_ audit: URL, count: Int) async throws {
+    private static func waitForCopies(_ copied: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while ContinuousClock.now < deadline {
-            if try auditLines(audit).count >= count { return }
+            if copied() { return }
             try await Task.sleep(for: .milliseconds(20))
         }
-        throw Failure(message: "Fixture did not receive turn/start")
+        throw Failure(message: "Fixture did not copy")
     }
 
     private static let fakeCodex = #"""
         #!/usr/bin/python3
-        import json, os, sys, urllib.request
+        import json, os, sys, threading, time, urllib.request
         mode = os.environ['LOOK_MODE']
         flags = set(sys.argv[1:])
         assert 'model_provider="openai"' in flags and 'web_search="disabled"' in flags
@@ -141,6 +156,23 @@ struct LookTurnsTests {
                 '_meta':{'codex_approval_kind':'mcp_tool_call', 'tool_name':tool}}})
             return json.loads(sys.stdin.readline())['result']['action']
 
+        def copy_text(text):
+            body = {'jsonrpc':'2.0', 'id':1, 'method':'tools/call',
+                    'params':{'name':'copy_text', 'arguments':{'text':text}}}
+            request = urllib.request.Request(url, data=json.dumps(body).encode(),
+                headers={'Authorization':'Bearer ' + token, 'Content-Type':'application/json'})
+            return json.load(urllib.request.urlopen(request, timeout=2))['result']
+
+        def copy_loop():
+            index = 0
+            while True:
+                try:
+                    copy_text('Loop copy ' + str(index))
+                except OSError:
+                    return
+                index += 1
+                time.sleep(0.1)
+
         while True:
             line = sys.stdin.readline()
             if not line:
@@ -177,18 +209,16 @@ struct LookTurnsTests {
                 turn = {'id':'test-turn'}
                 send({'id':call['id'], 'result':{'turn':turn}})
                 note('turn/started', turn=turn)
-                if mode == 'hold':
+                if mode == 'copy-loop':
+                    assert act
+                    threading.Thread(target=copy_loop, daemon=True).start()
                     continue
                 assert approval('personal', 'copy_text') == 'decline'
                 assert approval('tinycast-look', 'open_url') == 'decline'
                 assert approval('tinycast-look', 'copy_text') == ('accept' if act else 'decline')
                 if act:
                     assert 'Chosen action' in prompt and 'Copy test' in prompt
-                    body = {'jsonrpc':'2.0', 'id':1, 'method':'tools/call',
-                            'params':{'name':'copy_text', 'arguments':{'text':'Copied שלום'}}}
-                    request = urllib.request.Request(url, data=json.dumps(body).encode(),
-                        headers={'Authorization':'Bearer ' + token, 'Content-Type':'application/json'})
-                    result = json.load(urllib.request.urlopen(request, timeout=2))['result']
+                    result = copy_text('Copied שלום')
                     assert result['isError'] is False
                     answer = 'Copy complete.'
                 else:

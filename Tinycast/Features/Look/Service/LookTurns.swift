@@ -6,7 +6,12 @@ final class LookTurns {
 
     struct ActResult: Sendable {
         let reply: String
-        let copies: [Bool]
+        let copies: [LookToolServer.CopyReceipt]
+    }
+
+    struct ActFailure: Error {
+        let underlying: any Error
+        let copies: [LookToolServer.CopyReceipt]
     }
 
     private let image: AIImage
@@ -52,27 +57,39 @@ final class LookTurns {
         let server = LookToolServer(deadline: deadline, copy: copy)
         let request = request(
             LookPrompt.actMessage(context: context, action: action), instructions: LookPrompt.actInstructions)
-        return try await withTaskCancellationHandler {
-            try await withThrowingTaskGroup(of: String.self) { group in
-                group.addTask {
-                    let offered = try await server.start()
-                    return try await self.generate(request, server: server, offered: offered)
-                }
-                group.addTask {
-                    try await ContinuousClock().sleep(until: deadline)
-                    throw Failure.timedOut
-                }
-                defer {
-                    server.stop()
-                    group.cancelAll()
-                }
-                guard let reply = try await group.next() else { throw Failure.incompleteReply }
-                try Task.checkCancellation()
-                guard ContinuousClock.now < deadline else { throw Failure.timedOut }
-                return ActResult(reply: reply, copies: server.copyResults)
+        do {
+            let reply = try await withTaskCancellationHandler {
+                try await actReply(request, server: server, deadline: deadline)
+            } onCancel: {
+                server.cancelDispatch()
             }
-        } onCancel: {
-            server.cancelDispatch()
+            return ActResult(reply: reply, copies: server.copyReceipts)
+        } catch {
+            guard !server.copyReceipts.isEmpty else { throw error }
+            throw ActFailure(underlying: error, copies: server.copyReceipts)
+        }
+    }
+
+    private func actReply(
+        _ request: AIRequest, server: LookToolServer, deadline: ContinuousClock.Instant
+    ) async throws -> String {
+        try await withThrowingTaskGroup(of: String.self) { group in
+            group.addTask {
+                let offered = try await server.start()
+                return try await self.generate(request, server: server, offered: offered)
+            }
+            group.addTask {
+                try await ContinuousClock().sleep(until: deadline)
+                throw Failure.timedOut
+            }
+            defer {
+                server.stop()
+                group.cancelAll()
+            }
+            guard let reply = try await group.next() else { throw Failure.incompleteReply }
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw Failure.timedOut }
+            return reply
         }
     }
 

@@ -7,6 +7,11 @@ import Synchronization
 final class LookToolServer {
     private enum Failure: Error { case tokenGenerationFailed }
 
+    struct CopyReceipt: Equatable, Sendable {
+        let text: String
+        let copied: Bool
+    }
+
     private static let tool = LookTool.copyText
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26"]
     nonisolated private static let maxHeaderBytes = 8_192
@@ -21,7 +26,7 @@ final class LookToolServer {
     private var armed = false
     private var calls = 0
     private let cancelled = Mutex(false)
-    private(set) var copyResults: [Bool] = []
+    private(set) var copyReceipts: [CopyReceipt] = []
 
     init(deadline: ContinuousClock.Instant, copy: @escaping (String) -> Bool) {
         self.deadline = deadline
@@ -213,7 +218,7 @@ final class LookToolServer {
             guard case .copyText(let text) = invocation, let copied = performCopy(text) else {
                 return result("The Look turn has ended.", error: true)
             }
-            copyResults.append(copied)
+            copyReceipts.append(CopyReceipt(text: text, copied: copied))
             return copied ? result("Copied text to the clipboard.") : result("Copy failed.", error: true)
         } catch {
             return result(error.modelMessage, error: true)
