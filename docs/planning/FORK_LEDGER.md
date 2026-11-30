@@ -100,6 +100,13 @@ before resolving it. New files the fork owns (`Scripts/fork/`, `docs/planning/`)
 `Tinycast.xcodeproj/project.pbxproj` is regenerated from `project.yml` by `xcodegen generate` and is
 never edited by hand.
 
+## Phase L step 12 closeout
+
+No existing upstream files changed in step 12. The new Look feature document and the new
+offline injection case in the fork-owned `Tests/LookTurnsTests.swift` do not add app seams.
+See [LOOK §14](LOOK.md#14-seam-budget) for the measured upstream footprint through step 11:
+the original seam budget was missed and not refactored in step 12.
+
 ## Merges
 
 Each upstream merge, with what conflicted and how long it took (routine step 7). Details are in
@@ -110,6 +117,7 @@ Each upstream merge, with what conflicted and how long it took (routine step 7).
 | 2026-11-13 | `upstream/main` `ede02bf3` (Phase 0 trial) | No | None | Seconds |
 | 2026-11-13 | `v0.12.11`, the newest stable tag (Phase 1 step 9) | Nothing to merge | None: already an ancestor | 0 |
 | 2026-11-13 | `upstream/main` `6fa8ba12`, eight commits (Phase 1 step 9 trial) | No | `project.pbxproj` only, resolved by the routine | About a minute |
+| 2026-11-30 | `v0.17.0` (`c2690533`), PR #19 | Yes (`2241daa5`) | See [PR #19](https://github.com/GuySabban/tinycast/pull/19) | Not remeasured; already merged for step 12 |
 
 At the next stable tag, upstream's move to `com.abueammar.tinycast` arrives. The Task 2
 `AppIndex` note above then needs rewording, since `ownBundlePrefix` will match the Dev build's new

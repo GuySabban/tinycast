@@ -701,6 +701,35 @@ clipboard sink, including copies during cancelled and timed-out act turns and a 
 This does not validate the real Codex endpoint, personal MCP process and network isolation,
 actual pasteboard/history, timings or on-disk traces on the owner's Mac.
 
+## Phase L step 12: Look closeout (2026-11-30)
+
+Devin VM: macOS 26.6.2 (25G83), arm64, Xcode 27.0 RC (27A266a), Dark mode, global
+`AppleLanguages` set to `en-US`. The comparison is the post-v0.17.0 baseline above and the
+step 11 tip `7cc870e2` (PR #24), not the original Phase 0 counts.
+
+| Check | On the VM |
+| --- | --- |
+| `./Scripts/run-tests.sh` | 131 of 132 pass in 181 s, including the new case in `LookTurnsTests`. The only failing harness is `NotesEditorTests`, also failing on plain upstream v0.17.0 (PR #19) and at step 11 |
+| `./Scripts/lint.sh` | `✓ lint-clean`; 79 SwiftLint warnings, unchanged from v0.17.0/step 11 |
+| Debug build, `CODE_SIGNING_ALLOWED=NO` | `BUILD SUCCEEDED`; only the two baseline AppIntents metadata warnings, no compiler warnings |
+| Model purity grep | No matches |
+| Look strings | 75 distinct keys from the compiler's Look and changed-seam extractions, checked for all eight translations; no gaps or catalog changes |
+
+The historical local-time-sensitive "8 o'clock" assertion in `LookTests` was removed with
+`LookDetector` in step 6. It is not a caveat for this revision.
+
+The offline `LookTurnsTests` fixture supplies an injection as untrusted window metadata and
+simulates hostile Codex tool calls through the shipped listener: mail send, direct calendar
+save, shell, malformed copy/draft arguments and a non-web URL are refused. The full web URL
+that could leak test data reaches the confirmation callback, is declined and does not queue a
+hand-over. The test uses a synthetic image and local fixture; it does not measure what the live
+model will suggest, inspect a real dialog, or establish actual personal MCP isolation.
+
+The signed M3/macOS 27.2 checks are deferred and listed separately in the
+[Look feature document](../features/look.md#checks-deferred-to-the-owners-mac). VM timings and
+memory are not acceptance measurements. No runtime code, outbound permissions or payloads
+changed in step 12.
+
 ## Repository
 
 On 2026-11-13 the clone was arranged as `RISKS_AND_DECISIONS.md` section 4 describes. `upstream` is
