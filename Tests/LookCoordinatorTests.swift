@@ -322,7 +322,15 @@ private func runAll() async {
             } catch {
                 throw LookTurns.ActFailure(
                     underlying: error,
-                    receipts: [LookToolReceipt(id: 0, kind: .copyText(text: "before cancel"), outcome: .succeeded)])
+                    receipts: [
+                        LookToolReceipt(id: 0, kind: .copyText(text: "before cancel"), outcome: .succeeded),
+                        LookToolReceipt(
+                            id: 1,
+                            kind: .mailDraft(
+                                to: ["dana@example.com"], subject: "Unsent",
+                                url: URL(string: "mailto:dana@example.com")!),
+                            outcome: .succeeded),
+                    ])
             }
         }
         let coordinator = LookCoordinator(

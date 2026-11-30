@@ -219,11 +219,12 @@ final class LookCoordinator {
                 self.completeHandOverIfNeeded(actionTitle: title, reply: result.reply, receipts: result.receipts)
             } catch let failure as LookTurns.ActFailure {
                 guard self.generation == gen else { return }
+                let executed = failure.receipts.filter { !$0.handsOverToAnotherWindow }
                 if failure.underlying is CancellationError {
-                    self.applyAct(.cancelled(actionTitle: title, receipts: failure.receipts))
+                    self.applyAct(.cancelled(actionTitle: title, receipts: executed))
                 } else {
                     self.applyAct(.failed(
-                        actionTitle: title, error: Self.mapError(failure.underlying), receipts: failure.receipts))
+                        actionTitle: title, error: Self.mapError(failure.underlying), receipts: executed))
                 }
             } catch is CancellationError {
                 guard self.generation == gen else { return }
