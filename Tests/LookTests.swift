@@ -485,6 +485,11 @@ struct LookTests {
             arguments: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","notes":"1\n2\n3\n4\n5"}"#,
             expected: .valueOutOfRange(field: "notes"),
             "calendar draft notes over 4 lines rejected")
+        let fourLinesWithTrailingNewline = try? LookTool.validate(
+            name: "calendar_draft_event",
+            argumentsJSON: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","notes":"1\n2\n3\n4\n"}"#,
+            allowed: Set(LookTool.allCases), now: referenceNow)
+        expect(fourLinesWithTrailingNewline != nil, "4-line calendar draft notes with trailing newline accepted")
 
         expectValidationError(
             name: "open_url", arguments: #"{"url":"file:///etc/passwd"}"#,

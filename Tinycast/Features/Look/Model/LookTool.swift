@@ -279,11 +279,13 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
             let location = try optionalSingleLine("location", in: fields, max: Self.locationLimit, allowEmpty: true)
             let maxNotes = self == .calendarDraftEvent ? Self.draftNotesLimit : Self.notesLimit
             let notes = try optionalMultiline("notes", in: fields, max: maxNotes)
-            if self == .calendarDraftEvent, let notes,
-                notes.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+            if self == .calendarDraftEvent, let notes {
+                let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
                     > Self.draftNotesMaxLines
-            {
-                throw .valueOutOfRange(field: "notes")
+                {
+                    throw .valueOutOfRange(field: "notes")
+                }
             }
             return self == .calendarDraftEvent
                 ? .calendarDraftEvent(
