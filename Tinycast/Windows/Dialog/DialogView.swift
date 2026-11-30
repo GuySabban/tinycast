@@ -23,6 +23,7 @@ struct DialogView: View {
     @Environment(\.metrics) private var metrics
     let request: DialogRequest
     let width: CGFloat
+    var maxMessageHeight: CGFloat?
     let onChoose: (Int) -> Void
     @FocusState private var focusedAction: Int?
     @State private var tookFirstFocus = false
@@ -44,9 +45,10 @@ struct DialogView: View {
                             .foregroundStyle(Theme.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if message.count > 300 {
-                            ScrollView { bodyText.textSelection(.enabled) }
-                                .frame(height: 180)
+                            .textSelection(.enabled)
+                        if let maxMessageHeight {
+                            ScrollView { bodyText }
+                                .frame(height: maxMessageHeight)
                         } else {
                             bodyText
                         }

@@ -318,7 +318,18 @@ final class AppCore {
                     symbol: "safari",
                     confirmTitle: String(localized: "Open"),
                     tone: .neutral,
-                    confirmRole: .standard)
+                    confirmRole: .standard,
+                    confirmArmDelay: .milliseconds(600))
+            },
+            confirmMapsDirections: { [unowned self] destination in
+                await self.confirm(
+                    title: String(localized: "Open directions in Apple Maps?"),
+                    message: destination,
+                    symbol: "map",
+                    confirmTitle: String(localized: "Open"),
+                    tone: .neutral,
+                    confirmRole: .standard,
+                    confirmArmDelay: .milliseconds(600))
             }),
         openLookScreen: { [unowned self] in self.paletteCoordinator.showPalette(mode: .look) },
         closeLookScreen: { [unowned self] in
@@ -1177,11 +1188,12 @@ final class AppCore {
     func confirm(
         title: String, message: String?, symbol: String?, confirmTitle: String,
         tone: DialogTone = .danger, confirmRole: DialogAction.Role = .destructive,
-        dismissTitle: String = String(localized: "Cancel")
+        dismissTitle: String = String(localized: "Cancel"),
+        confirmArmDelay: Duration = .zero
     ) async -> Bool {
         await dialogs.confirm(
             title: title, message: message, symbol: symbol, tone: tone, confirmTitle: confirmTitle,
-            confirmRole: confirmRole, dismissTitle: dismissTitle)
+            confirmRole: confirmRole, dismissTitle: dismissTitle, confirmArmDelay: confirmArmDelay)
     }
 
     /// A question with more than two answers; the returned index is into `options`.

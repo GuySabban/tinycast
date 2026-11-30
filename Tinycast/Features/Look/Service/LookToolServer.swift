@@ -11,15 +11,18 @@ final class LookToolServer {
         var copyText: @MainActor (String) -> Bool
         var canDraftCalendarEvent: @MainActor () -> Bool
         var confirmOpenURL: @MainActor (URL) async -> Bool
+        var confirmMapsDirections: @MainActor (String) async -> Bool
 
         init(
             copyText: @escaping @MainActor (String) -> Bool,
             canDraftCalendarEvent: @escaping @MainActor () -> Bool = { false },
-            confirmOpenURL: @escaping @MainActor (URL) async -> Bool = { _ in false }
+            confirmOpenURL: @escaping @MainActor (URL) async -> Bool = { _ in false },
+            confirmMapsDirections: @escaping @MainActor (String) async -> Bool = { _ in false }
         ) {
             self.copyText = copyText
             self.canDraftCalendarEvent = canDraftCalendarEvent
             self.confirmOpenURL = confirmOpenURL
+            self.confirmMapsDirections = confirmMapsDirections
         }
     }
 
@@ -36,6 +39,7 @@ final class LookToolServer {
     private let allowedToolSet: Set<LookTool>
     private let handlers: Handlers
     private var task: Task<Void, Never>?
+    private var activeConfirmationTask: Task<Bool, Never>?
     private var ready: CheckedContinuation<UInt16, any Error>?
     private var stopped = false
     private var armed = false
@@ -105,6 +109,8 @@ final class LookToolServer {
     func stop() {
         cancelDispatch()
         stopped = true
+        activeConfirmationTask?.cancel()
+        activeConfirmationTask = nil
         ready?.resume(throwing: CancellationError())
         ready = nil
         task?.cancel()
@@ -344,49 +350,77 @@ final class LookToolServer {
             return result("Prepared an email draft in the default mail app.")
 
         case .mapsDirections(let destination, let url):
-            guard !hasHandOver else {
-                return result("Only one hand-over action is allowed per Look turn.", error: true)
-            }
-            guard performSync(canDispatch: canStart, { true }) != nil else {
-                return result("The Look turn has ended.", error: true)
-            }
-            hasHandOver = true
-            record(.mapsDirections(destination: destination, url: url), outcome: .succeeded)
-            return result("Prepared directions in Apple Maps.")
+            return await runConfirmedHandOver(
+                kind: .mapsDirections(destination: destination, url: url),
+                approvedMessage: "Approved opening directions in Apple Maps.",
+                declinedMessage: "The person declined to open directions in Apple Maps.",
+                canStart: canStart, isPeerAlive: isPeerAlive,
+                confirm: { [handlers] in await handlers.confirmMapsDirections(destination) })
 
         case .openURL(let url):
-            guard !hasHandOver else {
-                return result("Only one hand-over action is allowed per Look turn.", error: true)
-            }
-            guard !isConfirming else {
-                return result("Another confirmation is already open.", error: true)
-            }
-            guard !cancelled.withLock({ $0 }), isActive, canStart() else {
-                return result("The Look turn has ended.", error: true)
-            }
-            isConfirming = true
-            defer { isConfirming = false }
-            let approved = await handlers.confirmOpenURL(url)
-            guard !cancelled.withLock({ $0 }), isActive, isPeerAlive() else {
-                return result("The Look turn has ended.", error: true)
-            }
-            guard !hasHandOver else {
-                return result("Only one hand-over action is allowed per Look turn.", error: true)
-            }
-            guard approved else {
-                record(.openURL(url: url), outcome: .declined)
-                return result("The person declined to open the URL.", error: true)
-            }
-            guard performSync(canDispatch: isPeerAlive, { true }) != nil else {
-                return result("The Look turn has ended.", error: true)
-            }
-            hasHandOver = true
-            record(.openURL(url: url), outcome: .succeeded)
-            return result("Approved opening URL in the default browser.")
+            return await runConfirmedHandOver(
+                kind: .openURL(url: url),
+                approvedMessage: "Approved opening URL in the default browser.",
+                declinedMessage: "The person declined to open the URL.",
+                canStart: canStart, isPeerAlive: isPeerAlive,
+                confirm: { [handlers] in await handlers.confirmOpenURL(url) })
 
         default:
             return result("Tool unavailable.", error: true)
         }
+    }
+
+    private func runConfirmedHandOver(
+        kind: LookToolReceipt.Kind,
+        approvedMessage: String,
+        declinedMessage: String,
+        canStart: () -> Bool,
+        isPeerAlive: () -> Bool,
+        confirm: @escaping @MainActor () async -> Bool
+    ) async -> JSONValue {
+        guard !hasHandOver else {
+            return result("Only one hand-over action is allowed per Look turn.", error: true)
+        }
+        guard !isConfirming else {
+            return result("Another confirmation is already open.", error: true)
+        }
+        guard !cancelled.withLock({ $0 }), isActive, canStart() else {
+            return result("The Look turn has ended.", error: true)
+        }
+        isConfirming = true
+        defer { isConfirming = false }
+        let approved = await awaitConfirmation(confirm)
+        guard !cancelled.withLock({ $0 }), isActive, isPeerAlive() else {
+            return result("The Look turn has ended.", error: true)
+        }
+        guard !hasHandOver else {
+            return result("Only one hand-over action is allowed per Look turn.", error: true)
+        }
+        hasHandOver = true
+        guard approved else {
+            record(kind, outcome: .declined)
+            return result(declinedMessage, error: true)
+        }
+        guard performSync(canDispatch: isPeerAlive, { true }) != nil else {
+            return result("The Look turn has ended.", error: true)
+        }
+        record(kind, outcome: .succeeded)
+        return result(approvedMessage)
+    }
+
+    private func awaitConfirmation(_ confirm: @escaping @MainActor () async -> Bool) async -> Bool {
+        let confirmTask = Task { @MainActor in await confirm() }
+        activeConfirmationTask = confirmTask
+        let watchdog = Task { @MainActor [deadline] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            confirmTask.cancel()
+        }
+        defer {
+            watchdog.cancel()
+            confirmTask.cancel()
+            if activeConfirmationTask == confirmTask { activeConfirmationTask = nil }
+        }
+        return await confirmTask.value
     }
 
     private func record(_ kind: LookToolReceipt.Kind, outcome: LookToolReceipt.Outcome) {

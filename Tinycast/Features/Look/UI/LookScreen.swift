@@ -328,8 +328,9 @@ private struct LookActResultView: View {
         case (.calendarDraftEvent, .succeeded): "calendar"
         case (.mailDraft, .succeeded): "envelope"
         case (.openURL, .succeeded): "safari"
-        case (.openURL, .declined): "hand.raised"
+        case (.openURL, .declined), (.mapsDirections, .declined): "hand.raised"
         case (.mapsDirections, .succeeded): "map"
+        case (_, .notOpened): "xmark.circle"
         default: "exclamationmark.triangle"
         }
     }
@@ -339,14 +340,19 @@ private struct LookActResultView: View {
         case (.copyText, .succeeded): String(localized: "Copied to clipboard")
         case (.copyText, _): String(localized: "Couldn't copy to clipboard")
         case (.calendarDraftEvent, .succeeded): String(localized: "Opened the event editor")
+        case (.calendarDraftEvent, .notOpened): String(localized: "Event editor was not opened")
         case (.calendarDraftEvent, _): String(localized: "Calendar is unavailable")
         case (.mailDraft, .succeeded): String(localized: "Opened email draft")
+        case (.mailDraft, .notOpened): String(localized: "Email draft was not opened")
         case (.mailDraft, _): String(localized: "Couldn't open email draft")
         case (.openURL, .succeeded): String(localized: "Opened link in browser")
         case (.openURL, .declined): String(localized: "Declined opening link")
+        case (.openURL, .notOpened): String(localized: "Link was not opened")
         case (.openURL, .failed): String(localized: "Couldn't open link")
         case (.mapsDirections, .succeeded): String(localized: "Opened directions in Maps")
-        case (.mapsDirections, _): String(localized: "Couldn't open Apple Maps")
+        case (.mapsDirections, .declined): String(localized: "Declined opening directions")
+        case (.mapsDirections, .notOpened): String(localized: "Directions were not opened")
+        case (.mapsDirections, .failed): String(localized: "Couldn't open Apple Maps")
         }
     }
 

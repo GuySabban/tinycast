@@ -83,6 +83,7 @@ struct LookToolReceipt: Equatable, Identifiable, Sendable {
     enum Outcome: Equatable, Sendable {
         case succeeded
         case declined
+        case notOpened
         case failed
     }
 

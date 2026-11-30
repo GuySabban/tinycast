@@ -353,12 +353,15 @@ private func runAll() async {
         check(coordinator.cancelRunningAct(), "cancelRunningAct returns true while acting")
         let cancelled = await waitUntil {
             if case .ready(_, .cancelled(let title, let receipts)) = coordinator.phase {
-                return title == "Copy address" && receipts.count == 1
+                return title == "Copy address" && receipts.count == 2
                     && receipts[0].kind == .copyText(text: "before cancel")
+                    && receipts[0].outcome == .succeeded
+                    && receipts[1].tool == .mailDraft
+                    && receipts[1].outcome == .notOpened
             }
             return false
         }
-        check(cancelled, "Cancelled act preserves prior copy receipts")
+        check(cancelled, "Cancelled act preserves prior copy receipts and marks unlaunched hand-overs notOpened")
         check(!coordinator.cancelRunningAct(), "cancelRunningAct returns false once stopped")
     }
 
@@ -619,6 +622,54 @@ private func runAll() async {
             return false
         }
         check(stayedOpen && closedCount == 0, "Declined open_url keeps Look open with declined receipt")
+    }
+
+    // 18. Timeout after an approved open_url reports .notOpened instead of silently dropping the link.
+    do {
+        let defaults = makeDefaults()
+        let settings = LookSettingsStore(defaults: defaults)
+        var openedURLs: [URL] = []
+        var closedCount = 0
+        settings.isEnabled = true
+        settings.hasAcceptedNotice = true
+        let fake = FakeTurnSession()
+        fake.suggestHandler = { [] }
+        fake.actHandler = { _ in
+            throw LookTurns.ActFailure(
+                underlying: LookTurns.Failure.timedOut,
+                receipts: [
+                    LookToolReceipt(
+                        id: 0,
+                        kind: .openURL(url: URL(string: "https://example.com/slow")!),
+                        outcome: .succeeded)
+                ])
+        }
+        let coordinator = LookCoordinator(
+            settings: settings,
+            resolveCodex: { .ready(model: "gpt-5.3-codex") },
+            isScreenRecordingGranted: { true },
+            confirmNotice: { true },
+            captureAndEncode: { AIImage(data: Data([1]), mimeType: "image/png") },
+            readContext: { testContext() },
+            makeTurns: { _, _, _, _ in fake },
+            openLookScreen: {},
+            closeLookScreen: { closedCount += 1 },
+            openURL: { openedURLs.append($0); return true },
+            openAISettings: {})
+        coordinator.start()
+        _ = await waitUntil { if case .ready = coordinator.phase { true } else { false } }
+        coordinator.activate(.customAction("Open link"))
+        let reportedNotOpened = await waitUntil {
+            if case .ready(_, .failed(_, .timedOut, let receipts)) = coordinator.phase {
+                return receipts.count == 1
+                    && receipts[0].kind == .openURL(url: URL(string: "https://example.com/slow")!)
+                    && receipts[0].outcome == .notOpened
+            }
+            return false
+        }
+        check(
+            reportedNotOpened && openedURLs.isEmpty && closedCount == 0,
+            "Timeout after approved open_url tells the user the link was not opened")
     }
 }
 

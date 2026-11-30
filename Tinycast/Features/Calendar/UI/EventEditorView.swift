@@ -40,15 +40,17 @@ struct EventEditorView: View {
                         Text(verbatim: location)
                             .foregroundStyle(Theme.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
                     }
                 }
                 if let notes = editor.draft.trimmedNotes {
                     FormRow("Notes") {
                         Text(verbatim: notes)
                             .foregroundStyle(Theme.Colors.textSecondary)
-                            .lineLimit(4)
-                            .truncationMode(.tail)
                             .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
                     }
                 }
                 FormRow {

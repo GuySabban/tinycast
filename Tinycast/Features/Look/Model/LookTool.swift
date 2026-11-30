@@ -115,6 +115,8 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
     static let locationLimit = 300
     static let destinationLimit = 300
     static let notesLimit = 2_000
+    static let draftNotesLimit = 280
+    static let draftNotesMaxLines = 4
     static let subjectLimit = 200
     static let bodyLimit = 8_000
     static let eventIDLimit = 200
@@ -133,9 +135,9 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Tier B always asks; open_url also asks because query strings can exfiltrate screen text (T29).
+    /// Tier B always asks; open_url and maps_directions also ask before sending screen-derived data out.
     var requiresConfirmation: Bool {
-        tier == .change || self == .openURL
+        tier == .change || self == .openURL || self == .mapsDirections
     }
 
     var description: String {
@@ -144,7 +146,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         case .calendarDraftEvent: "Open the calendar event editor prefilled with title, start, and duration."
         case .mailDraft: "Open an unsent email draft in the default mail app."
         case .openURL: "Open an http or https URL in the default browser after confirmation."
-        case .mapsDirections: "Open Apple Maps with directions to an address or place."
+        case .mapsDirections: "Open Apple Maps with directions to an address or place after confirmation."
         case .reminderCreate: "Create a reminder in Apple Reminders."
         case .calendarRead: "Read calendar events in a date range."
         case .calendarCreateEvent: "Save a new event directly to the calendar."
@@ -275,7 +277,14 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
             let duration = try optionalInt(
                 "duration_minutes", in: fields, range: Self.durationRange) ?? Self.defaultDurationMinutes
             let location = try optionalSingleLine("location", in: fields, max: Self.locationLimit, allowEmpty: true)
-            let notes = try optionalMultiline("notes", in: fields, max: Self.notesLimit)
+            let maxNotes = self == .calendarDraftEvent ? Self.draftNotesLimit : Self.notesLimit
+            let notes = try optionalMultiline("notes", in: fields, max: maxNotes)
+            if self == .calendarDraftEvent, let notes,
+                notes.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+                    > Self.draftNotesMaxLines
+            {
+                throw .valueOutOfRange(field: "notes")
+            }
             return self == .calendarDraftEvent
                 ? .calendarDraftEvent(
                     title: title, start: start, durationMinutes: duration, location: location, notes: notes)

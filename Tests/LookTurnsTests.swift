@@ -26,6 +26,7 @@ struct LookTurnsTests {
             date: Date(), timeZone: .gmt, language: "en-US", tools: [.mailSend])
         var clipboard: [String] = []
         var confirmedURLs: [URL] = []
+        var confirmedDestinations: [String] = []
 
         func turns(_ mode: String, duration: Duration = .seconds(10)) -> LookTurns {
             LookTurns(
@@ -35,7 +36,8 @@ struct LookTurnsTests {
                 handlers: .init(
                     copyText: { clipboard.append($0); return true },
                     canDraftCalendarEvent: { true },
-                    confirmOpenURL: { confirmedURLs.append($0); return true }),
+                    confirmOpenURL: { confirmedURLs.append($0); return true },
+                    confirmMapsDirections: { confirmedDestinations.append($0); return true }),
                 suggestDuration: duration, actDuration: duration)
         }
 
@@ -50,6 +52,7 @@ struct LookTurnsTests {
         try expect(clipboard == ["Copied שלום"], "Typed copy through a separate ephemeral Codex thread")
 
         let handover = try await turns("handover").act(.custom("Open directions and copy address"))
+        try expect(confirmedDestinations == ["12 Herzl St"], "maps_directions asks confirmation with destination")
         try expect(handover.receipts.count == 2, "Hand-over turn records maps_directions + copy_text receipts")
         try expect(handover.receipts[0].tool == .mapsDirections && handover.receipts[1].tool == .copyText,
                    "Non-focus-stealing hand-over lets Codex finish remaining steps")

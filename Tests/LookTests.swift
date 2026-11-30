@@ -105,6 +105,34 @@ struct LookTests {
         expect(LookActionURL.webURL("https://example.com/a\nb") == nil, "newline in URL refused")
         expect(LookActionURL.webURL("https://example.com/" + String(repeating: "a", count: 2_050)) == nil,
                "over-long URL refused")
+        for blocked in [
+            "http://127.0.0.1:8080/admin?do=1",
+            "http://localhost/",
+            "http://sub.localhost/path",
+            "http://[::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[::ffff:7f00:1]/",
+            "http://2130706433/",
+            "http://0x7f.1/",
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://127.1/",
+            "http://0.0.0.0/",
+            "http://10.0.0.1/",
+            "http://172.16.0.1/",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/",
+            "http://[fc00::1]/",
+            "http://[fe80::1]/",
+            "http://printer.local/",
+            "http://intranet/",
+        ] {
+            expect(LookActionURL.webURL(blocked) == nil, "loopback/private URL refused: \(blocked)")
+        }
+        expect(LookActionURL.webURL("https://93.184.216.34/") != nil, "public IPv4 accepted")
+        expect(LookActionURL.webURL("https://[2606:2800:220:1:248:1893:25c8:1946]/") != nil,
+               "public IPv6 accepted")
     }
 
     static func buildsMailDraftURLs() {
@@ -255,7 +283,7 @@ struct LookTests {
         expect(tierA.union(tierB) == Set(LookTool.allCases), "every tool assigned a tier")
         for tool in LookTool.allCases {
             expect(tool.tier == (tierA.contains(tool) ? .handOver : .change), "tier for \(tool.rawValue)")
-            let expectedConfirm = tierB.contains(tool) || tool == .openURL
+            let expectedConfirm = tierB.contains(tool) || tool == .openURL || tool == .mapsDirections
             expect(tool.requiresConfirmation == expectedConfirm, "confirmation for \(tool.rawValue)")
             let schema = tool.inputSchema.objectValue
             expect(schema?["type"] == .string("object"), "schema type object for \(tool.rawValue)")
@@ -446,6 +474,17 @@ struct LookTests {
             name: "calendar_draft_event",
             arguments: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","duration_minutes":721}"#,
             expected: .valueOutOfRange(field: "duration_minutes"), "duration above 720 rejected")
+        let longNotes = String(repeating: "x", count: LookTool.draftNotesLimit + 1)
+        expectValidationError(
+            name: "calendar_draft_event",
+            arguments: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","notes":"\#(longNotes)"}"#,
+            expected: .tooLong(field: "notes", max: LookTool.draftNotesLimit),
+            "calendar draft notes above visible limit rejected")
+        expectValidationError(
+            name: "calendar_draft_event",
+            arguments: #"{"title":"Meet","start":"2026-12-01T10:00:00Z","notes":"1\n2\n3\n4\n5"}"#,
+            expected: .valueOutOfRange(field: "notes"),
+            "calendar draft notes over 4 lines rejected")
 
         expectValidationError(
             name: "open_url", arguments: #"{"url":"file:///etc/passwd"}"#,

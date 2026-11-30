@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 @main
 @MainActor
@@ -115,45 +116,101 @@ struct LookToolServerTests {
 
     private static func openURLRequiresConfirmationAndRespectsCancellation() async throws {
         var confirmedURLs: [URL] = []
-        var approveNext = false
-        let server = LookToolServer(
+        var confirmedDestinations: [String] = []
+        let declineServer = LookToolServer(
             deadline: .now.advanced(by: .seconds(10)),
             handlers: .init(
                 copyText: { _ in true },
                 confirmOpenURL: { url in
                     confirmedURLs.append(url)
-                    return approveNext
+                    return false
+                },
+                confirmMapsDirections: { destination in
+                    confirmedDestinations.append(destination)
+                    return true
                 }))
-        defer { server.stop() }
-        guard case .url(let url, _, let token) = try await server.start().transport else {
+        defer { declineServer.stop() }
+        guard case .url(let declineURL, _, let declineToken) = try await declineServer.start().transport else {
             fatalError("Expected URL transport")
         }
-        server.arm()
-        let client = Client(url: URL(string: url)!, token: token)
-        defer { client.session.invalidateAndCancel() }
+        declineServer.arm()
+        let declineClient = Client(url: URL(string: declineURL)!, token: declineToken)
+        defer { declineClient.session.invalidateAndCancel() }
 
-        let declined = try await client.request(Self.call(
+        let declined = try await declineClient.request(Self.call(
             "open_url", arguments: #"{"url":"https://example.com/secret?token=123"}"#))
         expect(declined.isError && confirmedURLs.count == 1, "Declined open_url returns error")
-        expect(server.receipts.last?.outcome == .declined, "Declined open_url recorded as declined")
+        expect(declineServer.receipts.last?.outcome == .declined, "Declined open_url recorded as declined")
 
-        approveNext = true
-        let approved = try await client.request(Self.call(
+        // A declined confirmation consumes the turn's hand-over slot so the model cannot nag again.
+        let nag = try await declineClient.request(Self.call(
+            "open_url", arguments: #"{"url":"https://example.com/again"}"#))
+        let nagMaps = try await declineClient.request(Self.call(
+            "maps_directions", arguments: #"{"destination":"12 Herzl St"}"#))
+        expect(nag.isError && nagMaps.isError && confirmedURLs.count == 1 && confirmedDestinations.isEmpty,
+               "Declined open_url blocks repeat confirmation prompts in the same turn")
+
+        let approveServer = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            handlers: .init(
+                copyText: { _ in true },
+                confirmOpenURL: { url in
+                    confirmedURLs.append(url)
+                    return true
+                }))
+        defer { approveServer.stop() }
+        guard case .url(let approveURL, _, let approveToken) = try await approveServer.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        approveServer.arm()
+        let approveClient = Client(url: URL(string: approveURL)!, token: approveToken)
+        defer { approveClient.session.invalidateAndCancel() }
+        let approved = try await approveClient.request(Self.call(
             "open_url", arguments: #"{"url":"https://example.com/docs"}"#))
-        expect(!approved.isError, "Approved open_url succeeds after prior decline")
+        expect(!approved.isError, "Approved open_url succeeds")
         expect(
-            server.receipts.last == .init(
-                id: 1, kind: .openURL(url: URL(string: "https://example.com/docs")!), outcome: .succeeded),
+            approveServer.receipts.last == .init(
+                id: 0, kind: .openURL(url: URL(string: "https://example.com/docs")!), outcome: .succeeded),
             "Approved open_url recorded as succeeded with exact validated URL")
 
-        // Cancellation while waiting for user confirmation must prevent recording a succeeded receipt.
+        // maps_directions also requires confirmation with the destination shown.
+        let mapsServer = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            handlers: .init(
+                copyText: { _ in true },
+                confirmMapsDirections: { destination in
+                    confirmedDestinations.append(destination)
+                    return false
+                }))
+        defer { mapsServer.stop() }
+        guard case .url(let mapsURL, _, let mapsToken) = try await mapsServer.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        mapsServer.arm()
+        let mapsClient = Client(url: URL(string: mapsURL)!, token: mapsToken)
+        defer { mapsClient.session.invalidateAndCancel() }
+        let mapsDeclined = try await mapsClient.request(Self.call(
+            "maps_directions", arguments: #"{"destination":"12 Herzl St"}"#))
+        let mapsRepeat = try await mapsClient.request(Self.call(
+            "maps_directions", arguments: #"{"destination":"14 Herzl St"}"#))
+        expect(mapsDeclined.isError && mapsRepeat.isError && confirmedDestinations == ["12 Herzl St"],
+               "maps_directions asks confirmation once and records decline")
+        expect(mapsServer.receipts.count == 1 && mapsServer.receipts[0].outcome == .declined,
+               "Declined maps_directions recorded as declined")
+
+        // Stop during confirmation immediately cancels the awaiting confirmation task so no dialog outlives the turn.
+        let confirmationCancelled = Mutex(false)
         let cancelServer = LookToolServer(
             deadline: .now.advanced(by: .seconds(10)),
             handlers: .init(
                 copyText: { _ in true },
                 confirmOpenURL: { _ in
-                    try? await Task.sleep(for: .milliseconds(150))
-                    return true
+                    await withTaskCancellationHandler {
+                        try? await Task.sleep(for: .seconds(5))
+                        return !Task.isCancelled
+                    } onCancel: {
+                        confirmationCancelled.withLock { $0 = true }
+                    }
                 }))
         defer { cancelServer.stop() }
         guard case .url(let cancelURL, _, let cancelToken) = try await cancelServer.start().transport else {
@@ -168,7 +225,8 @@ struct LookToolServerTests {
         try await Task.sleep(for: .milliseconds(40))
         cancelServer.stop()
         _ = await inFlight.value
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(for: .milliseconds(40))
+        expect(confirmationCancelled.withLock { $0 }, "Stop during open_url confirmation cancels the dialog task immediately")
         expect(cancelServer.receipts.isEmpty, "Stop during open_url confirmation prevents recording hand-over")
     }
 

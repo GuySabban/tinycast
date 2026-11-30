@@ -32,6 +32,13 @@ struct DialogRequest {
     var cancelIndex: Int
     /// The caller reads the result back out of the state object it passed in.
     var accessory: DialogAccessory?
+    /// Ignores non-cancel confirmations briefly after presentation so a stray ↵ cannot approve.
+    var confirmArmDelay: Duration = .zero
+
+    func isConfirmArmed(presentedAt: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
+        guard confirmArmDelay > .zero else { return true }
+        return now >= presentedAt.advanced(by: confirmArmDelay)
+    }
 }
 
 /// A dialog carries at most one control, so the cases are exclusive by construction.
