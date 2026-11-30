@@ -114,6 +114,10 @@ One existing upstream file changed: `Tinycast/App/AppCore.swift` (`lookCoordinat
 `createCalendarEvent` via `CalendarStore.createEvent`, `requestReminderAccess`, `createReminder`),
 about 16 lines, with no restructuring. `Scripts/run-tests.sh` compiles the new
 `LookConfirmation.swift` into the Look harness source list. `Localizable.xcstrings` gained 16 strings.
+`calendar_read` (owner's decision, 2026-11-30: "Titles and times") added one more handler in
+`AppCore.swift` (`readCalendarEvents`, six lines), a 12-line additive `events(from:to:)` on the
+upstream `Tinycast/Features/Calendar/Service/CalendarStore.swift`, the fork-owned
+`LookCalendarReading.swift` and 17 more strings.
 The dialog gained read-only detail rows, additively: a `details` case on `DialogAccessory` and
 `hasControl` in `DialogRequest.swift`, a `confirm(title:caption:details:…)` and a width case in
 `DialogController.swift`, a read gate that holds ↵ and the confirm button while scrolling `details` rows are unread

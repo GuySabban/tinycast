@@ -12,6 +12,7 @@ struct LookConfirmation: Equatable, Sendable {
     let confirmTitle: String
     let symbol: String
     let fields: [Field]
+    let caption: String
 
     init?(
         _ invocation: LookTool.Invocation, locale: Locale = .current, timeZone: TimeZone = .current
@@ -28,7 +29,37 @@ struct LookConfirmation: Equatable, Sendable {
             let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed?.isEmpty == false ? trimmed : nil
         }
+        caption = switch invocation {
+        case .calendarRead: String(localized: "Look's AI asked for this. Nothing is sent unless you confirm.")
+        default: String(localized: "Look's AI asked for this. Nothing happens unless you confirm.")
+        }
         switch invocation {
+        case .calendarRead(let start, let end):
+            let tool = LookTool.calendarRead
+            self.tool = tool
+            self.title = String(localized: "Send calendar events to OpenAI?")
+            confirmTitle = String(localized: "Send Events")
+            symbol = "calendar"
+            fields = [
+                Field(label: String(localized: "Tool"), value: tool.rawValue),
+                Field(label: String(localized: "From"), value: date(start)),
+                Field(label: String(localized: "To"), value: date(end)),
+                Field(
+                    label: String(localized: "Sends"),
+                    value: String(localized: "Title, start, end and all-day flag of each event")),
+                Field(
+                    label: String(localized: "Calendars"),
+                    value: String(localized: "Only the calendars switched on in Calendar settings")),
+                Field(
+                    label: String(localized: "Limit"),
+                    value: String(localized: "The first \(LookCalendarReading.eventLimit) events")),
+                Field(
+                    label: String(localized: "Not sent"),
+                    value: String(localized: "Location, notes, attendees and everything else")),
+                Field(
+                    label: String(localized: "Goes to"),
+                    value: String(localized: "OpenAI, through your ChatGPT sign-in in Codex")),
+            ]
         case .reminderCreate(let title, let due, let notes):
             let tool = LookTool.reminderCreate
             self.tool = tool
@@ -63,9 +94,5 @@ struct LookConfirmation: Equatable, Sendable {
         default:
             return nil
         }
-    }
-
-    var caption: String {
-        String(localized: "Look's AI asked for this. Nothing happens unless you confirm.")
     }
 }

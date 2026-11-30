@@ -334,6 +334,11 @@ final class AppCore {
                         location: location, notes: notes),
                     now: Date())
             },
+            readCalendarEvents: { [unowned self] start, end in
+                self.calendarStore.events(from: start, to: end)?.map {
+                    LookCalendarEvent(title: $0.title, start: $0.start, end: $0.end, isAllDay: $0.isAllDay)
+                }
+            },
             requestReminderAccess: { [unowned self] in await self.lookReminders.requestAccess() },
             createReminder: { [unowned self] in self.lookReminders.create(title: $0, due: $1, notes: $2) }),
         openLookScreen: { [unowned self] in self.paletteCoordinator.showPalette(mode: .look) },

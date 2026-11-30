@@ -280,6 +280,19 @@ final class CalendarStore {
         return true
     }
 
+    /// Every occurrence in the range from the calendars switched on here; nil without access.
+    func events(from start: Date, to end: Date) -> [MeetingEvent]? {
+        refreshAccess()
+        guard access == .granted else { return nil }
+        let store = eventStore ?? EKEventStore()
+        eventStore = store
+        let selected = store.calendars(for: .event)
+            .filter { !hiddenCalendarIDs.contains($0.calendarIdentifier) }
+        guard !selected.isEmpty else { return [] }
+        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: selected)
+        return store.events(matching: predicate).compactMap(Self.meeting(from:))
+    }
+
     // MARK: - Per-calendar switches
 
     func isEnabled(_ calendar: MeetingCalendar) -> Bool {

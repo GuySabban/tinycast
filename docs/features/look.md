@@ -10,9 +10,11 @@ messages and banking pages. Look offers up to three suggestions and accepts a cu
 suggestions load. Picking an action sends the same image and the chosen action again. The two
 requests include frontmost app metadata (including the window title if available), date, time zone
 and interface language. OpenAI retention and usage limits depend on the user's ChatGPT settings
-and plan. Step 13 added no new data that leaves the Mac: its two tools write to the Calendar and
-Reminders on this Mac and return only "saved" or "not saved" to the model. `calendar_read`, which
-would send calendar data, is not built or offered yet.
+and plan. Step 13 added one more thing that can leave the Mac: after its confirmation dialog,
+`calendar_read` sends OpenAI the title, start, end and all-day flag of up to 50 events in the asked
+date range, from the calendars switched on in Calendar settings, and nothing else of an event (the
+owner's decision, 2026-11-30: "Titles and times"). The two write tools save to the Calendar and
+Reminders on this Mac and return only "saved" or "not saved" to the model.
 
 ## Invariants
 
@@ -66,11 +68,13 @@ would send calendar data, is not built or offered yet.
 | `open_url` | Shows the full URL in a Spotcast confirmation before opening. Valid HTTP(S) hosts include loopback and LAN. A fresh Return confirms immediately; holding Return does not confirm through auto-repeat. |
 | `maps_directions` | Opens the route in Maps with no separate confirmation. |
 | `calendar_create_event` | After the confirmation, saves the event to the calendar Spotcast's own event editor would use. Refused before any dialog when Calendar is off or not granted. |
+| `calendar_read` | After a confirmation that states the date range, what is sent, what is not and that it goes to OpenAI, returns the earliest 50 events in the range from the calendars switched on in Calendar settings (declined events included, cancelled ones not): title (one cleaned line, 200 characters at most), start, end, all-day flag, and whether more events exist. Location, notes, attendees, URLs and calendar or account names are never read into the reply. The read happens only after the confirmation. Refused before any dialog when Calendar is off or not granted. |
 | `reminder_create` | After the confirmation, saves one reminder, with an alarm when it has a due time, to the default Reminders list. The first use then asks macOS for Reminders access (macOS has no write-only grant). Look never reads reminders back. |
 
-Plain-text answers do not require a tool. Look does not read private data through tools or send
-mail. `calendar_read` is validated in the model but not offered or dispatched: which event details
-it may send to OpenAI is the owner's decision and is open. A saved event or reminder syncs to the
+Plain-text answers do not require a tool. `calendar_read` is the only tool that reads private data,
+and Look does not send mail. An event title can be text someone else wrote (an invitation): it
+enters the turn as data, the reply says so, and every change it could lead to still needs its own
+confirmation. A saved event or reminder syncs to the
 account its calendar or list belongs to (iCloud, Google, Exchange). Handing a URL, a recipient or a destination to another app can
 pass Look-derived data to that app; browser navigation and directions can make network requests.
 

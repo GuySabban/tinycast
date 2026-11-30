@@ -771,6 +771,7 @@
 		BEA4A58DE854DC330E90B5B9 /* ExtensionAppearanceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AA26F487C06DC6F03F78B13 /* ExtensionAppearanceStore.swift */; };
 		BEAAD72E748375E0039AC90F /* CommandID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 164CB3E1BB5B7D87AF8E7023 /* CommandID.swift */; };
 		BF04DEAF1B660EE399B43962 /* UninstallScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A7F606D7F71B6FC0CC6ABC8 /* UninstallScanner.swift */; };
+		BF866A143F5E721A74D34A74 /* LookCalendarReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = B668E1614F9B7B9069CC1F0F /* LookCalendarReading.swift */; };
 		BFA502E8D404DCC231DAF29B /* ExtensionSettingsEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E9D750F4DB7856959BBA83E /* ExtensionSettingsEditor.swift */; };
 		BFA8B1578664272E7CBFF806 /* ExtensionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B0D967615846F9C4EC3E44F /* ExtensionDetailView.swift */; };
 		BFC17B1BD5D239E0CCD56DDF /* QuickActionFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53DBA322BA1F117530075F51 /* QuickActionFailure.swift */; };
@@ -1824,6 +1825,7 @@
 		B5E2383C65D01DBC2392A01F /* CalcRounding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalcRounding.swift; sourceTree = "<group>"; };
 		B6194BC8452745726E8572C0 /* MathSymbolCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathSymbolCatalog.swift; sourceTree = "<group>"; };
 		B620894347E87EC4130CA4C8 /* BackupStaging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupStaging.swift; sourceTree = "<group>"; };
+		B668E1614F9B7B9069CC1F0F /* LookCalendarReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookCalendarReading.swift; sourceTree = "<group>"; };
 		B675C14B308FA33896A8AE49 /* RaycastImportError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RaycastImportError.swift; sourceTree = "<group>"; };
 		B6915B7D8E6816B7919F5CF4 /* ExtensionDateField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionDateField.swift; sourceTree = "<group>"; };
 		B6A6748260B2DF011CCAFCEF /* ThinScrollbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThinScrollbar.swift; sourceTree = "<group>"; };
@@ -3926,6 +3928,7 @@
 			isa = PBXGroup;
 			children = (
 				E19B0FC3904F608FBF3D65F4 /* LookActionURL.swift */,
+				B668E1614F9B7B9069CC1F0F /* LookCalendarReading.swift */,
 				491433345435F4FCD3940050 /* LookCaptureSize.swift */,
 				50F9C90EACBFDF6D133BF852 /* LookCodexEndpoint.swift */,
 				B24090DC0055E99864620FBE /* LookConfirmation.swift */,
@@ -5261,6 +5264,7 @@
 				67516BE31774EE56EE2173BA /* LeadCard.swift in Sources */,
 				DF4EA86957A4C9F17C5F9FE5 /* LocalizedResource.swift in Sources */,
 				1229A29169D1C19466B4D03F /* LookActionURL.swift in Sources */,
+				BF866A143F5E721A74D34A74 /* LookCalendarReading.swift in Sources */,
 				6C0581E7F0059D3381D9C8D2 /* LookCaptureSize.swift in Sources */,
 				096E6E8168645FB47172738E /* LookCodexEndpoint.swift in Sources */,
 				AB882E7FC432B0C6461CD0D9 /* LookConfirmation.swift in Sources */,

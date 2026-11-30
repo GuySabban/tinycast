@@ -13,6 +13,7 @@ final class LookToolServer {
         var confirmOpenURL: @MainActor (URL) async -> Bool
         var confirmChange: @MainActor (LookConfirmation) async -> Bool
         var createCalendarEvent: @MainActor (String, Date, Int, String?, String?) -> Bool
+        var readCalendarEvents: @MainActor (Date, Date) -> [LookCalendarEvent]?
         var requestReminderAccess: @MainActor () async -> Bool
         var createReminder: @MainActor (String, Date?, String?) -> Bool
 
@@ -23,6 +24,7 @@ final class LookToolServer {
             confirmChange: @escaping @MainActor (LookConfirmation) async -> Bool = { _ in false },
             createCalendarEvent: @escaping @MainActor (String, Date, Int, String?, String?) -> Bool
                 = { _, _, _, _, _ in false },
+            readCalendarEvents: @escaping @MainActor (Date, Date) -> [LookCalendarEvent]? = { _, _ in nil },
             requestReminderAccess: @escaping @MainActor () async -> Bool = { false },
             createReminder: @escaping @MainActor (String, Date?, String?) -> Bool = { _, _, _ in false }
         ) {
@@ -31,6 +33,7 @@ final class LookToolServer {
             self.confirmOpenURL = confirmOpenURL
             self.confirmChange = confirmChange
             self.createCalendarEvent = createCalendarEvent
+            self.readCalendarEvents = readCalendarEvents
             self.requestReminderAccess = requestReminderAccess
             self.createReminder = createReminder
         }
@@ -402,6 +405,31 @@ final class LookToolServer {
                         && handlers.createCalendarEvent(title, start, durationMinutes, location, notes)
                 })
 
+        case .calendarRead(let start, let end):
+            guard let confirmation = LookConfirmation(invocation) else {
+                return result("Tool unavailable.", error: true)
+            }
+            guard let available = performSync(canDispatch: canStart, { handlers.canDraftCalendarEvent() }) else {
+                return result("The Look turn has ended.", error: true)
+            }
+            guard available else {
+                return result("Calendar is turned off or access is not granted in Settings.", error: true)
+            }
+            return await runConfirmed(
+                kind: .calendarRead(start: start, end: end, sent: 0),
+                confirmation: confirmation,
+                failedMessage: "The calendar could not be read.",
+                canStart: canStart, isPeerAlive: isPeerAlive,
+                perform: { [handlers] in
+                    guard handlers.canDraftCalendarEvent(), let found = handlers.readCalendarEvents(start, end)
+                    else { return nil }
+                    let events = LookCalendarReading.sendable(found)
+                    return (
+                        .calendarRead(start: start, end: end, sent: events.count),
+                        LookCalendarReading.reply(events, hasMore: found.count > events.count)
+                    )
+                })
+
         case .reminderCreate(let title, let due, let notes):
             guard let confirmation = LookConfirmation(invocation) else {
                 return result("Tool unavailable.", error: true)
@@ -429,6 +457,22 @@ final class LookToolServer {
         isPeerAlive: () -> Bool,
         prepare: @escaping @MainActor () async -> Bool = { true },
         perform: () -> Bool
+    ) async -> JSONValue {
+        await runConfirmed(
+            kind: kind, confirmation: confirmation, failedMessage: failedMessage,
+            canStart: canStart, isPeerAlive: isPeerAlive, prepare: prepare,
+            perform: { perform() ? (kind, doneMessage) : nil })
+    }
+
+    /// `perform` returns the receipt and the model's reply, or nil when nothing was done or sent.
+    private func runConfirmed(
+        kind: LookToolReceipt.Kind,
+        confirmation: LookConfirmation,
+        failedMessage: String,
+        canStart: () -> Bool,
+        isPeerAlive: () -> Bool,
+        prepare: @escaping @MainActor () async -> Bool = { true },
+        perform: () -> (LookToolReceipt.Kind, String)?
     ) async -> JSONValue {
         guard !declinedChange else {
             return result("The person declined a confirmation in this Look turn; do not ask again.", error: true)
@@ -461,8 +505,12 @@ final class LookToolServer {
         guard let done = performSync(canDispatch: isPeerAlive, perform) else {
             return result("The Look turn has ended.", error: true)
         }
-        record(kind, outcome: done ? .succeeded : .failed)
-        return done ? result(doneMessage) : result(failedMessage, error: true)
+        guard let (doneKind, reply) = done else {
+            record(kind, outcome: .failed)
+            return result(failedMessage, error: true)
+        }
+        record(doneKind, outcome: .succeeded)
+        return result(reply)
     }
 
     private func runConfirmedHandOver(
@@ -522,7 +570,7 @@ final class LookToolServer {
         receipts.append(LookToolReceipt(id: receipts.count, kind: kind, outcome: outcome))
     }
 
-    private func performSync(canDispatch: () -> Bool, _ action: () -> Bool) -> Bool? {
+    private func performSync<Value>(canDispatch: () -> Bool, _ action: () -> Value) -> Value? {
         cancelled.withLock { cancelled in
             guard !cancelled, isActive, canDispatch() else { return nil }
             return action()

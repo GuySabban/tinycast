@@ -95,6 +95,7 @@ struct LookToolReceipt: Equatable, Identifiable, Sendable {
         case openURL(url: URL)
         case mapsDirections(destination: String, url: URL)
         case reminderCreate(title: String, due: Date?, notes: String?)
+        case calendarRead(start: Date, end: Date, sent: Int)
         case calendarCreateEvent(
             title: String, start: Date, durationMinutes: Int, location: String?, notes: String?)
     }
@@ -111,6 +112,7 @@ struct LookToolReceipt: Equatable, Identifiable, Sendable {
         case .openURL: .openURL
         case .mapsDirections: .mapsDirections
         case .reminderCreate: .reminderCreate
+        case .calendarRead: .calendarRead
         case .calendarCreateEvent: .calendarCreateEvent
         }
     }
@@ -118,7 +120,7 @@ struct LookToolReceipt: Equatable, Identifiable, Sendable {
     var handsOverToAnotherWindow: Bool {
         guard outcome == .succeeded else { return false }
         return switch kind {
-        case .copyText, .reminderCreate, .calendarCreateEvent: false
+        case .copyText, .reminderCreate, .calendarRead, .calendarCreateEvent: false
         case .calendarDraftEvent, .mailDraft, .openURL, .mapsDirections: true
         }
     }
@@ -135,6 +137,8 @@ struct LookToolReceipt: Equatable, Identifiable, Sendable {
             return LookSuggestion.cleaned(parts.joined(separator: " — "), limit: 120)
         case .openURL(let url):
             return url.absoluteString
+        case .calendarRead(let start, let end, let sent):
+            return "\(sent.formatted()) · \((start..<end).formatted(.interval.day().month().year()))"
         case .mapsDirections(let destination, _):
             return LookSuggestion.cleaned(destination, limit: 120)
         }

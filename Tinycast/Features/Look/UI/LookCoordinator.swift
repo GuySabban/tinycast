@@ -289,7 +289,7 @@ final class LookCoordinator {
         let handOver = receipts[index]
         let opened: Bool
         switch handOver.kind {
-        case .copyText, .reminderCreate, .calendarCreateEvent:
+        case .copyText, .reminderCreate, .calendarRead, .calendarCreateEvent:
             return
         case .calendarDraftEvent(let title, let start, let duration, let location, let notes):
             let draft = EventDraft(

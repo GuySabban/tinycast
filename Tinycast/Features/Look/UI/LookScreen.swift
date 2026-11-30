@@ -332,7 +332,9 @@ private struct LookActResultView: View {
         case (.mapsDirections, .succeeded): "map"
         case (.reminderCreate, .succeeded): "checklist"
         case (.calendarCreateEvent, .succeeded): "calendar.badge.plus"
-        case (.reminderCreate, .declined), (.calendarCreateEvent, .declined): "hand.raised"
+        case (.calendarRead, .succeeded): "calendar"
+        case (.reminderCreate, .declined), (.calendarCreateEvent, .declined), (.calendarRead, .declined):
+            "hand.raised"
         case (_, .notOpened): "xmark.circle"
         default: "exclamationmark.triangle"
         }
@@ -361,6 +363,9 @@ private struct LookActResultView: View {
         case (.calendarCreateEvent, .succeeded): String(localized: "Saved event to calendar")
         case (.calendarCreateEvent, .declined): String(localized: "Declined saving event")
         case (.calendarCreateEvent, _): String(localized: "Couldn't save event")
+        case (.calendarRead, .succeeded): String(localized: "Sent calendar events to OpenAI")
+        case (.calendarRead, .declined): String(localized: "Declined sending calendar events")
+        case (.calendarRead, _): String(localized: "Couldn't read the calendar")
         }
     }
 

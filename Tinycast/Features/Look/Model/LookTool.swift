@@ -110,8 +110,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         .mapsDirections,
     ]
 
-    /// `calendar_read` joins once the owner settles which event details it may send.
-    static let tierBTools: [LookTool] = [.calendarCreateEvent, .reminderCreate]
+    static let tierBTools: [LookTool] = [.calendarRead, .calendarCreateEvent, .reminderCreate]
 
     static let actTools: [LookTool] = tierATools + tierBTools
 
@@ -155,7 +154,8 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         case .openURL: "Open an http or https URL in the default browser after confirmation."
         case .mapsDirections: "Open Apple Maps with directions to an address or place."
         case .reminderCreate: "Create a reminder in Apple Reminders."
-        case .calendarRead: "Read calendar events in a date range."
+        case .calendarRead:
+            "Read the title, start, end and all-day flag of up to 50 calendar events in a date range; the person is asked first."
         case .calendarCreateEvent: "Save a new event directly to the calendar."
         case .calendarChangeEvent: "Edit an existing calendar event by its identifier."
         case .safariReadTab: "Read the URL, title, and visible text of the front Safari tab."
