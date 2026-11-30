@@ -1055,6 +1055,9 @@ run StagedImageClipboardTests Tinycast/Features/Clipboard/Model/ClipboardStore.s
                              Tinycast/Platform/Images/ImageDerivative.swift \
                              Tinycast/Platform/NotificationToken.swift Tinycast/Platform/PasteboardFiles.swift
 run LookTests              Tinycast/Features/Look/Model/*.swift
+run LookCaptureTests       Tinycast/Features/Look/Model/*.swift Tinycast/Features/Look/Service/*.swift \
+                           Tinycast/Features/AI/Model/AIRequest.swift Tinycast/Features/AI/Model/AITool.swift \
+                           Tinycast/Features/AI/Model/JSONValue.swift
 
 if [ "$emit_db" -eq 0 ] && { [ -z "$only" ] || [ "$only" = "LookToolSpikeTests" ]; }; then
     node --test Scripts/fork/look-tool-spike/probe.test.mjs || exit 1
