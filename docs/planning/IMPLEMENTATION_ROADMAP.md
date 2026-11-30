@@ -388,6 +388,10 @@ New:
 8. **Model, test-first:** `LookSuggestion` and its parser (bad JSON, too many items, over-long
    titles, unknown symbols); `LookTool` with a fixed schema, a tier and validation per tool;
    `LookPrompt` for both turns; `LookActionURL` kept. `LookTests` rewritten around hostile input.
+   Built 2026-11-30; settled on the recommended picks: 13 fixed tools (5 tier A hand-over,
+   8 tier B change), `LookTool` schemas reuse `JSONValue`/`AITool`, ISO-8601 timestamps require
+   an explicit time zone, `open_url` allows only `http`/`https` without userinfo, and
+   `LookSuggestion.parse` rejects unknown symbols rather than substituting a fallback.
 9. **The two turns:** the suggest turn with no tools; `LookToolServer` on loopback with a per-turn
    token; the act turn with `copy_text` only, the 8-call and 60 s bounds, cancellation, and the
    person's own MCP servers off. D49 (a) allows these tools only under `LOOK.md` section 8.

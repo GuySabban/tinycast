@@ -1,0 +1,538 @@
+import Foundation
+
+/// Every Spotcast-owned tool Look can expose in its act turn, with its schema, tier and validator.
+enum LookTool: String, CaseIterable, Hashable, Sendable {
+    case copyText = "copy_text"
+    case calendarDraftEvent = "calendar_draft_event"
+    case mailDraft = "mail_draft"
+    case openURL = "open_url"
+    case mapsDirections = "maps_directions"
+    case reminderCreate = "reminder_create"
+    case calendarRead = "calendar_read"
+    case calendarCreateEvent = "calendar_create_event"
+    case calendarChangeEvent = "calendar_change_event"
+    case safariReadTab = "safari_read_tab"
+    case safariOpenTab = "safari_open_tab"
+    case mailReadSelected = "mail_read_selected"
+    case mailSend = "mail_send"
+
+    enum Tier: String, Equatable, Sendable {
+        case handOver
+        case change
+    }
+
+    enum Invocation: Equatable, Sendable {
+        case copyText(text: String)
+        case calendarDraftEvent(
+            title: String, start: Date, durationMinutes: Int, location: String?, notes: String?)
+        case mailDraft(to: [String], subject: String?, body: String?, url: URL)
+        case openURL(url: URL)
+        case mapsDirections(destination: String, url: URL)
+        case reminderCreate(title: String, due: Date?, notes: String?)
+        case calendarRead(start: Date, end: Date)
+        case calendarCreateEvent(
+            title: String, start: Date, durationMinutes: Int, location: String?, notes: String?)
+        case calendarChangeEvent(
+            eventID: String, title: String?, start: Date?, durationMinutes: Int?,
+            location: String?, notes: String?)
+        case safariReadTab
+        case safariOpenTab(url: URL)
+        case mailReadSelected
+        case mailSend(to: [String], subject: String, body: String)
+    }
+
+    enum ValidationError: Error, Equatable, Sendable {
+        case unknownTool(String)
+        case invalidJSON
+        case expectedObject
+        case unknownField(String)
+        case missingField(String)
+        case wrongType(field: String, expected: String)
+        case emptyValue(field: String)
+        case tooLong(field: String, max: Int)
+        case tooManyItems(field: String, max: Int)
+        case invalidCharacters(field: String)
+        case invalidURL(field: String)
+        case invalidEmail(field: String)
+        case invalidDate(field: String)
+        case dateOutOfRange(field: String)
+        case valueOutOfRange(field: String)
+        case invalidRange(String)
+        case noChanges
+
+        var modelMessage: String {
+            switch self {
+            case .unknownTool(let name): "Unknown or unavailable tool: \(name)."
+            case .invalidJSON: "Tool arguments must be valid JSON."
+            case .expectedObject: "Tool arguments must be a JSON object."
+            case .unknownField(let field): "Unknown field: \(field)."
+            case .missingField(let field): "Missing required field: \(field)."
+            case .wrongType(let field, let expected): "Field \(field) must be a \(expected)."
+            case .emptyValue(let field): "Field \(field) cannot be empty."
+            case .tooLong(let field, let max): "Field \(field) exceeds \(max) characters."
+            case .tooManyItems(let field, let max): "Field \(field) exceeds \(max) items."
+            case .invalidCharacters(let field): "Field \(field) contains disallowed control characters."
+            case .invalidURL(let field): "Field \(field) must be a valid http or https URL."
+            case .invalidEmail(let field): "Field \(field) contains an invalid email address."
+            case .invalidDate(let field): "Field \(field) must be an ISO 8601 date-time with timezone."
+            case .dateOutOfRange(let field): "Field \(field) is outside the allowed date range."
+            case .valueOutOfRange(let field): "Field \(field) is outside the allowed range."
+            case .invalidRange(let reason): "Invalid range: \(reason)."
+            case .noChanges: "At least one field must be provided."
+            }
+        }
+    }
+
+    struct Bounds: Equatable, Sendable {
+        enum Decision: Equatable, Sendable {
+            case allowed
+            case callLimitReached
+            case timedOut
+        }
+
+        static let standard = Bounds(maxCalls: 8, maxDuration: 60)
+
+        let maxCalls: Int
+        let maxDuration: TimeInterval
+
+        func check(completedCalls: Int, elapsed: TimeInterval) -> Decision {
+            guard elapsed.isFinite, elapsed >= 0, elapsed < maxDuration else { return .timedOut }
+            guard completedCalls >= 0, completedCalls < maxCalls else { return .callLimitReached }
+            return .allowed
+        }
+    }
+
+    static let copyTextLimit = 10_000
+    static let titleLimit = 200
+    static let locationLimit = 300
+    static let destinationLimit = 300
+    static let notesLimit = 2_000
+    static let subjectLimit = 200
+    static let bodyLimit = 8_000
+    static let eventIDLimit = 200
+    static let maxRecipients = 10
+    static let defaultDurationMinutes = 30
+    static let durationRange = 5...720
+    static let maxReadSpanSeconds: TimeInterval = 90 * 86_400
+    static let maxPastDateSeconds: TimeInterval = 366 * 86_400
+    static let maxFutureDateSeconds: TimeInterval = 5 * 366 * 86_400
+
+    var tier: Tier {
+        switch self {
+        case .copyText, .calendarDraftEvent, .mailDraft, .openURL, .mapsDirections: .handOver
+        case .reminderCreate, .calendarRead, .calendarCreateEvent, .calendarChangeEvent,
+            .safariReadTab, .safariOpenTab, .mailReadSelected, .mailSend: .change
+        }
+    }
+
+    /// Tier B always asks; open_url also asks because query strings can exfiltrate screen text (T29).
+    var requiresConfirmation: Bool {
+        tier == .change || self == .openURL
+    }
+
+    var description: String {
+        switch self {
+        case .copyText: "Copy plain text to the clipboard."
+        case .calendarDraftEvent: "Open the calendar event editor prefilled with title, start, and duration."
+        case .mailDraft: "Open an unsent email draft in the default mail app."
+        case .openURL: "Open an http or https URL in the default browser after confirmation."
+        case .mapsDirections: "Open Apple Maps with directions to an address or place."
+        case .reminderCreate: "Create a reminder in Apple Reminders."
+        case .calendarRead: "Read calendar events in a date range."
+        case .calendarCreateEvent: "Save a new event directly to the calendar."
+        case .calendarChangeEvent: "Edit an existing calendar event by its identifier."
+        case .safariReadTab: "Read the URL, title, and visible text of the front Safari tab."
+        case .safariOpenTab: "Open an http or https URL in a new Safari tab."
+        case .mailReadSelected: "Read the currently selected message in Apple Mail."
+        case .mailSend: "Send an email through Apple Mail."
+        }
+    }
+
+    var aiTool: AITool {
+        AITool(name: rawValue, description: description, parameters: inputSchema, origin: "look")
+    }
+
+    var inputSchema: JSONValue {
+        switch self {
+        case .copyText:
+            Self.objectSchema(
+                properties: ["text": .object(["type": .string("string")])],
+                required: ["text"])
+        case .calendarDraftEvent, .calendarCreateEvent:
+            Self.objectSchema(
+                properties: [
+                    "title": .object(["type": .string("string")]),
+                    "start": .object(["type": .string("string")]),
+                    "duration_minutes": .object(["type": .string("integer")]),
+                    "location": .object(["type": .string("string")]),
+                    "notes": .object(["type": .string("string")]),
+                ],
+                required: ["title", "start"])
+        case .mailDraft:
+            Self.objectSchema(
+                properties: [
+                    "to": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
+                    "subject": .object(["type": .string("string")]),
+                    "body": .object(["type": .string("string")]),
+                ],
+                required: [])
+        case .openURL, .safariOpenTab:
+            Self.objectSchema(
+                properties: ["url": .object(["type": .string("string")])],
+                required: ["url"])
+        case .mapsDirections:
+            Self.objectSchema(
+                properties: ["destination": .object(["type": .string("string")])],
+                required: ["destination"])
+        case .reminderCreate:
+            Self.objectSchema(
+                properties: [
+                    "title": .object(["type": .string("string")]),
+                    "due": .object(["type": .string("string")]),
+                    "notes": .object(["type": .string("string")]),
+                ],
+                required: ["title"])
+        case .calendarRead:
+            Self.objectSchema(
+                properties: [
+                    "start": .object(["type": .string("string")]),
+                    "end": .object(["type": .string("string")]),
+                ],
+                required: ["start", "end"])
+        case .calendarChangeEvent:
+            Self.objectSchema(
+                properties: [
+                    "event_id": .object(["type": .string("string")]),
+                    "title": .object(["type": .string("string")]),
+                    "start": .object(["type": .string("string")]),
+                    "duration_minutes": .object(["type": .string("integer")]),
+                    "location": .object(["type": .string("string")]),
+                    "notes": .object(["type": .string("string")]),
+                ],
+                required: ["event_id"])
+        case .safariReadTab, .mailReadSelected:
+            Self.objectSchema(properties: [:], required: [])
+        case .mailSend:
+            Self.objectSchema(
+                properties: [
+                    "to": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
+                    "subject": .object(["type": .string("string")]),
+                    "body": .object(["type": .string("string")]),
+                ],
+                required: ["to", "subject", "body"])
+        }
+    }
+
+    static func validate(
+        name: String, argumentsJSON: String,
+        allowed: Set<LookTool> = Set(LookTool.allCases), now: Date
+    ) throws(ValidationError) -> Invocation {
+        guard let tool = LookTool(rawValue: name), allowed.contains(tool) else {
+            throw .unknownTool(name)
+        }
+        guard let parsed = JSONValue(data: Data(argumentsJSON.utf8)) else {
+            throw .invalidJSON
+        }
+        return try tool.validate(arguments: parsed, now: now)
+    }
+
+    static func validate(
+        name: String, arguments: JSONValue,
+        allowed: Set<LookTool> = Set(LookTool.allCases), now: Date
+    ) throws(ValidationError) -> Invocation {
+        guard let tool = LookTool(rawValue: name), allowed.contains(tool) else {
+            throw .unknownTool(name)
+        }
+        return try tool.validate(arguments: arguments, now: now)
+    }
+
+    func validate(arguments: JSONValue, now: Date) throws(ValidationError) -> Invocation {
+        guard let fields = arguments.objectValue else { throw .expectedObject }
+        try rejectUnknownFields(in: fields)
+
+        switch self {
+        case .copyText:
+            let text = try requiredMultiline("text", in: fields, max: Self.copyTextLimit)
+            return .copyText(text: text)
+
+        case .calendarDraftEvent, .calendarCreateEvent:
+            let title = try requiredSingleLine("title", in: fields, max: Self.titleLimit)
+            let start = try requiredDate("start", in: fields, now: now)
+            let duration = try optionalInt(
+                "duration_minutes", in: fields, range: Self.durationRange) ?? Self.defaultDurationMinutes
+            let location = try optionalSingleLine("location", in: fields, max: Self.locationLimit, allowEmpty: true)
+            let notes = try optionalMultiline("notes", in: fields, max: Self.notesLimit)
+            return self == .calendarDraftEvent
+                ? .calendarDraftEvent(
+                    title: title, start: start, durationMinutes: duration, location: location, notes: notes)
+                : .calendarCreateEvent(
+                    title: title, start: start, durationMinutes: duration, location: location, notes: notes)
+
+        case .mailDraft:
+            let to = try optionalEmails("to", in: fields)
+            let subject = try optionalSingleLine("subject", in: fields, max: Self.subjectLimit, allowEmpty: true)
+            let body = try optionalMultiline("body", in: fields, max: Self.bodyLimit)
+            guard !to.isEmpty || subject != nil || body != nil else { throw .noChanges }
+            guard let url = LookActionURL.mailDraft(to: to, subject: subject, body: body) else {
+                throw .invalidEmail(field: "to")
+            }
+            return .mailDraft(to: to, subject: subject, body: body, url: url)
+
+        case .openURL:
+            return .openURL(url: try requiredWebURL("url", in: fields))
+
+        case .mapsDirections:
+            let destination = try requiredMultiline("destination", in: fields, max: Self.destinationLimit)
+            guard let url = LookActionURL.directions(to: destination) else {
+                throw .emptyValue(field: "destination")
+            }
+            return .mapsDirections(destination: destination, url: url)
+
+        case .reminderCreate:
+            let title = try requiredSingleLine("title", in: fields, max: Self.titleLimit)
+            let due = try optionalDate("due", in: fields, now: now)
+            let notes = try optionalMultiline("notes", in: fields, max: Self.notesLimit)
+            return .reminderCreate(title: title, due: due, notes: notes)
+
+        case .calendarRead:
+            let start = try requiredDate("start", in: fields, now: now)
+            let end = try requiredDate("end", in: fields, now: now)
+            guard end > start else { throw .invalidRange("end must be after start") }
+            guard end.timeIntervalSince(start) <= Self.maxReadSpanSeconds else {
+                throw .invalidRange("range exceeds 90 days")
+            }
+            return .calendarRead(start: start, end: end)
+
+        case .calendarChangeEvent:
+            let eventID = try requiredSingleLine("event_id", in: fields, max: Self.eventIDLimit)
+            let title = try optionalSingleLine("title", in: fields, max: Self.titleLimit)
+            let start = try optionalDate("start", in: fields, now: now)
+            let duration = try optionalInt("duration_minutes", in: fields, range: Self.durationRange)
+            let location = try optionalSingleLine("location", in: fields, max: Self.locationLimit, allowEmpty: true)
+            let notes = try optionalMultiline("notes", in: fields, max: Self.notesLimit)
+            guard title != nil || start != nil || duration != nil || location != nil || notes != nil else {
+                throw .noChanges
+            }
+            return .calendarChangeEvent(
+                eventID: eventID, title: title, start: start, durationMinutes: duration,
+                location: location, notes: notes)
+
+        case .safariReadTab:
+            return .safariReadTab
+
+        case .safariOpenTab:
+            return .safariOpenTab(url: try requiredWebURL("url", in: fields))
+
+        case .mailReadSelected:
+            return .mailReadSelected
+
+        case .mailSend:
+            let to = try requiredEmails("to", in: fields)
+            let subject = try requiredSingleLine("subject", in: fields, max: Self.subjectLimit)
+            let body = try requiredMultiline("body", in: fields, max: Self.bodyLimit)
+            return .mailSend(to: to, subject: subject, body: body)
+        }
+    }
+
+    // MARK: - Schema & field helpers
+
+    private static func objectSchema(properties: [String: JSONValue], required: [String]) -> JSONValue {
+        .object([
+            "type": .string("object"),
+            "additionalProperties": .bool(false),
+            "properties": .object(properties),
+            "required": .array(required.map(JSONValue.string)),
+        ])
+    }
+
+    private var allowedFields: Set<String> {
+        Set(inputSchema.objectValue?["properties"]?.objectValue?.keys ?? [:].keys)
+    }
+
+    private func rejectUnknownFields(in fields: [String: JSONValue]) throws(ValidationError) {
+        let allowed = allowedFields
+        for key in fields.keys.sorted() where !allowed.contains(key) {
+            throw .unknownField(key)
+        }
+    }
+
+    private func requiredSingleLine(
+        _ field: String, in fields: [String: JSONValue], max: Int
+    ) throws(ValidationError) -> String {
+        guard let raw = fields[field] else { throw .missingField(field) }
+        return try validateSingleLine(field, value: raw, max: max)
+    }
+
+    private func optionalSingleLine(
+        _ field: String, in fields: [String: JSONValue], max: Int, allowEmpty: Bool = false
+    ) throws(ValidationError) -> String? {
+        guard let raw = fields[field], raw != .null else { return nil }
+        let text = try checkSingleLine(field, value: raw, max: max)
+        if text.isEmpty {
+            if allowEmpty { return nil }
+            throw .emptyValue(field: field)
+        }
+        return text
+    }
+
+    private func validateSingleLine(
+        _ field: String, value: JSONValue, max: Int
+    ) throws(ValidationError) -> String {
+        let trimmed = try checkSingleLine(field, value: value, max: max)
+        guard !trimmed.isEmpty else { throw .emptyValue(field: field) }
+        return trimmed
+    }
+
+    private func checkSingleLine(
+        _ field: String, value: JSONValue, max: Int
+    ) throws(ValidationError) -> String {
+        guard let text = value.stringValue else { throw .wrongType(field: field, expected: "string") }
+        guard text.count <= max else { throw .tooLong(field: field, max: max) }
+        guard !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw .invalidCharacters(field: field)
+        }
+        return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    private func requiredMultiline(
+        _ field: String, in fields: [String: JSONValue], max: Int
+    ) throws(ValidationError) -> String {
+        guard let raw = fields[field] else { throw .missingField(field) }
+        return try validateMultiline(field, value: raw, max: max)
+    }
+
+    private func optionalMultiline(
+        _ field: String, in fields: [String: JSONValue], max: Int, allowEmpty: Bool = true
+    ) throws(ValidationError) -> String? {
+        guard let raw = fields[field], raw != .null else { return nil }
+        let text = try checkMultiline(field, value: raw, max: max)
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if allowEmpty { return nil }
+            throw .emptyValue(field: field)
+        }
+        return text
+    }
+
+    private func validateMultiline(
+        _ field: String, value: JSONValue, max: Int
+    ) throws(ValidationError) -> String {
+        let text = try checkMultiline(field, value: value, max: max)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw .emptyValue(field: field)
+        }
+        return text
+    }
+
+    private func checkMultiline(
+        _ field: String, value: JSONValue, max: Int
+    ) throws(ValidationError) -> String {
+        guard let text = value.stringValue else { throw .wrongType(field: field, expected: "string") }
+        guard text.count <= max else { throw .tooLong(field: field, max: max) }
+        guard !text.unicodeScalars.contains(where: Self.isDisallowedMultilineControl) else {
+            throw .invalidCharacters(field: field)
+        }
+        return text
+    }
+
+    private static func isDisallowedMultilineControl(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.generalCategory == .control
+            && scalar != "\n" && scalar != "\r" && scalar != "\t"
+    }
+
+    private func optionalInt(
+        _ field: String, in fields: [String: JSONValue], range: ClosedRange<Int>
+    ) throws(ValidationError) -> Int? {
+        guard let raw = fields[field], raw != .null else { return nil }
+        guard case .number(let number) = raw, number.isFinite, number.rounded(.towardZero) == number,
+            let intValue = Int(exactly: number)
+        else { throw .wrongType(field: field, expected: "integer") }
+        guard range.contains(intValue) else { throw .valueOutOfRange(field: field) }
+        return intValue
+    }
+
+    private func requiredWebURL(_ field: String, in fields: [String: JSONValue]) throws(ValidationError) -> URL {
+        guard let raw = fields[field] else { throw .missingField(field) }
+        guard let text = raw.stringValue else { throw .wrongType(field: field, expected: "string") }
+        guard text.count <= LookActionURL.webURLLimit else {
+            throw .tooLong(field: field, max: LookActionURL.webURLLimit)
+        }
+        guard let url = LookActionURL.webURL(text) else { throw .invalidURL(field: field) }
+        return url
+    }
+
+    private func requiredEmails(_ field: String, in fields: [String: JSONValue]) throws(ValidationError) -> [String] {
+        guard let raw = fields[field] else { throw .missingField(field) }
+        let list = try parseEmails(field, value: raw)
+        guard !list.isEmpty else { throw .emptyValue(field: field) }
+        return list
+    }
+
+    private func optionalEmails(_ field: String, in fields: [String: JSONValue]) throws(ValidationError) -> [String] {
+        guard let raw = fields[field], raw != .null else { return [] }
+        return try parseEmails(field, value: raw)
+    }
+
+    private func parseEmails(_ field: String, value: JSONValue) throws(ValidationError) -> [String] {
+        guard let items = value.arrayValue else { throw .wrongType(field: field, expected: "array of strings") }
+        guard items.count <= Self.maxRecipients else { throw .tooManyItems(field: field, max: Self.maxRecipients) }
+        var emails: [String] = []
+        for item in items {
+            guard let text = item.stringValue else {
+                throw .wrongType(field: field, expected: "array of strings")
+            }
+            guard LookActionURL.isValidEmail(text) else { throw .invalidEmail(field: field) }
+            emails.append(text)
+        }
+        return emails
+    }
+
+    private func requiredDate(
+        _ field: String, in fields: [String: JSONValue], now: Date
+    ) throws(ValidationError) -> Date {
+        guard let raw = fields[field] else { throw .missingField(field) }
+        return try parseDate(field, value: raw, now: now)
+    }
+
+    private func optionalDate(
+        _ field: String, in fields: [String: JSONValue], now: Date
+    ) throws(ValidationError) -> Date? {
+        guard let raw = fields[field], raw != .null else { return nil }
+        return try parseDate(field, value: raw, now: now)
+    }
+
+    private func parseDate(_ field: String, value: JSONValue, now: Date) throws(ValidationError) -> Date {
+        guard let text = value.stringValue else { throw .wrongType(field: field, expected: "string") }
+        guard Self.hasExplicitTimezone(text), let date = Self.parseISO8601(text) else {
+            throw .invalidDate(field: field)
+        }
+        let earliest = now.addingTimeInterval(-Self.maxPastDateSeconds)
+        let latest = now.addingTimeInterval(Self.maxFutureDateSeconds)
+        guard date >= earliest, date <= latest else { throw .dateOutOfRange(field: field) }
+        return date
+    }
+
+    private static func hasExplicitTimezone(_ text: String) -> Bool {
+        if text.hasSuffix("Z") || text.hasSuffix("z") { return true }
+        guard text.count >= 6 else { return false }
+        let tail = text.suffix(6)
+        let sign = tail.first
+        let colon = tail[tail.index(tail.startIndex, offsetBy: 3)]
+        return (sign == "+" || sign == "-") && colon == ":"
+            && tail.dropFirst().prefix(2).allSatisfy(\.isASCII)
+            && tail.dropFirst().prefix(2).allSatisfy(\.isNumber)
+            && tail.suffix(2).allSatisfy(\.isASCII)
+            && tail.suffix(2).allSatisfy(\.isNumber)
+    }
+
+    private static func parseISO8601(_ text: String) -> Date? {
+        for style in isoDateStyles {
+            if let date = try? style.parse(text) { return date }
+        }
+        return nil
+    }
+
+    private static let isoDateStyles: [Date.ISO8601FormatStyle] = [
+        Date.ISO8601FormatStyle(includingFractionalSeconds: true),
+        Date.ISO8601FormatStyle(),
+    ]
+}
