@@ -39,10 +39,17 @@ struct DialogView: View {
                     Text(request.title)
                         .font(metrics.typography.panelTitle)
                     if let message = request.message {
-                        Text(message)
+                        let bodyText = Text(message)
                             .font(metrics.typography.rowTitle)
                             .foregroundStyle(Theme.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if message.count > 300 {
+                            ScrollView { bodyText.textSelection(.enabled) }
+                                .frame(height: 180)
+                        } else {
+                            bodyText
+                        }
                     }
                 }
 
