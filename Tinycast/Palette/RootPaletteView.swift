@@ -606,7 +606,7 @@ struct RootPaletteView: View {
                 guard command || option else {
                     guard !vm.isComposing else { return .ignored }
                     // The fallback for a hidden-field screen with no control focused to answer.
-                    let answersWithoutFocus = screen.hidesSearchField && screen.rows.isEmpty
+                    let answersWithoutFocus = screen.hidesSearchField
                     guard searchFocused || answersWithoutFocus else { return .ignored }
                     activateSelection()
                     return .handled
