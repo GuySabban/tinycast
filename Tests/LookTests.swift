@@ -751,6 +751,15 @@ struct LookTests {
         let locale = Locale(identifier: "en_US")
         let zone = TimeZone(identifier: "Asia/Jerusalem")!
         let start = Date(timeIntervalSince1970: 1_796_284_800)
+        let padded = LookConfirmation(
+            .calendarCreateEvent(
+                title: "Dentist", start: start, durationMinutes: 30, location: "  Clinic ",
+                notes: "\n  Indented first line\nSecond\n\n"),
+            locale: locale, timeZone: zone)
+        expect(
+            padded?.fields.first { $0.label == "Notes" }?.value == "Indented first line\nSecond"
+                && padded?.fields.first { $0.label == "Location" }?.value == "Clinic",
+            "event text is shown trimmed, exactly as the calendar saves it")
         let event = LookConfirmation(
             .calendarCreateEvent(
                 title: "Dentist", start: start, durationMinutes: 90, location: "Clinic",

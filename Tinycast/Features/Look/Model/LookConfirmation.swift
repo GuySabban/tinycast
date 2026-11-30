@@ -23,6 +23,11 @@ struct LookConfirmation: Equatable, Sendable {
             return date.formatted(style)
         }
         let none = String(localized: "None")
+        /// The calendar saves optional text trimmed, so the dialog shows it trimmed too.
+        func saved(_ text: String?) -> String? {
+            let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed?.isEmpty == false ? trimmed : nil
+        }
         switch invocation {
         case .reminderCreate(let title, let due, let notes):
             tool = .reminderCreate
@@ -48,8 +53,8 @@ struct LookConfirmation: Equatable, Sendable {
                     label: String(localized: "Ends"),
                     value: date(start.addingTimeInterval(TimeInterval(durationMinutes * 60)))),
                 Field(label: String(localized: "Duration"), value: length),
-                Field(label: String(localized: "Location"), value: location.flatMap { $0.isEmpty ? nil : $0 } ?? none),
-                Field(label: String(localized: "Notes"), value: notes ?? none),
+                Field(label: String(localized: "Location"), value: saved(location) ?? none),
+                Field(label: String(localized: "Notes"), value: saved(notes) ?? none),
             ]
         default:
             return nil
