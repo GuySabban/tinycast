@@ -78,19 +78,31 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
         var pendingSpace = false
         var hasBaseScalar = false
         var cutShort = false
-        for scalar in text.unicodeScalars {
+        let input = text.unicodeScalars
+        for index in input.indices {
             guard scanned < scanBudget else {
                 cutShort = true
                 break
             }
             scanned += 1
+            let scalar = input[index]
             if scalar.properties.isWhitespace {
                 pendingSpace = kept > 0
                 marks = 0
                 continue
             }
-            guard isVisible(scalar) else { continue }
             let mark = isMark(scalar)
+            let base = LookTextVisibility.isVisibleBase(scalar)
+            if scalar == zeroWidthNonJoiner {
+                let next = input.index(after: index)
+                guard index > input.startIndex, next < input.endIndex,
+                    isLetter(input[input.index(before: index)]), isLetter(input[next])
+                else { continue }
+            } else {
+                guard base || (mark && !scalar.properties.isDefaultIgnorableCodePoint)
+                    || scalar == zeroWidthJoiner || scalar == variationSelector16
+                else { continue }
+            }
             marks = mark ? marks + 1 : 0
             guard marks <= marksPerCharacter else { continue }
             let needed = pendingSpace ? 2 : 1
@@ -103,7 +115,7 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
                 kept += 1
             }
             pendingSpace = false
-            if !mark && scalar != zeroWidthJoiner { hasBaseScalar = true }
+            hasBaseScalar = hasBaseScalar || base
             scalars.append(scalar)
             kept += 1
         }
@@ -115,8 +127,8 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
 
     private static let allowedSymbolSet = Set(allowedSymbols)
     private static let zeroWidthJoiner: Unicode.Scalar = "\u{200D}"
+    private static let zeroWidthNonJoiner: Unicode.Scalar = "\u{200C}"
     private static let variationSelector16: Unicode.Scalar = "\u{FE0F}"
-    private static let brailleBlank: Unicode.Scalar = "\u{2800}"
 
     private static func truncatedWithEllipsis(_ text: String, limit: Int) -> String {
         let maxPrefix = max(0, limit - 1)
@@ -131,7 +143,7 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
             scalarCount += charScalars
         }
         let trimmed = result.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? "" : trimmed + "…"
+        return trimmed.unicodeScalars.contains(where: LookTextVisibility.isVisibleBase) ? trimmed + "…" : ""
     }
 
     private static func unwrapSingleFence(_ text: String) -> String {
@@ -153,15 +165,10 @@ struct LookSuggestion: Equatable, Hashable, Sendable {
         }
     }
 
-    private static func isVisible(_ scalar: Unicode.Scalar) -> Bool {
-        if scalar == brailleBlank { return false }
-        if scalar.properties.isDefaultIgnorableCodePoint {
-            return scalar == zeroWidthJoiner || scalar == variationSelector16
-        }
-        return switch scalar.properties.generalCategory {
-        case .control, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: false
-        case .format: scalar == zeroWidthJoiner
-        default: true
+    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: true
+        default: false
         }
     }
 }

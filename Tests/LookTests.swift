@@ -227,10 +227,16 @@ struct LookTests {
               {"title":"\\u3164\\u3164","symbol":"link","detail":"Hangul filler."},
               {"title":"\\u2800","symbol":"link","detail":"Braille blank."},
               {"title":"\\uFE0F","symbol":"link","detail":"Variation selector."},
-              {"title":"\\u200D","symbol":"link","detail":"ZWJ only."}
+              {"title":"\\u200D","symbol":"link","detail":"ZWJ only."},
+              {"title":"\\uFFFC","symbol":"link","detail":"Object replacement."},
+              {"title":"\u{1D159}","symbol":"link","detail":"Null notehead."},
+              {"title":"\\u0301","symbol":"link","detail":"Combining mark."}
             ]}
             """
         expect(LookSuggestion.parse(blankLooking).isEmpty, "blank-rendering suggestions dropped")
+        let persian = #"{"suggestions":[{"title":"\u200Cمی\u200Cخواهم\u200C\u200F","symbol":"link","detail":"A title."}]}"#
+        expect(LookSuggestion.parse(persian).map(\.title) == ["می\u{200C}خواهم"],
+               "keeps Persian joining semantics, not standalone joiners or bidi controls")
     }
 
     // MARK: - LookTool schemas, tiers, validation
@@ -386,6 +392,11 @@ struct LookTests {
         expectValidationError(
             name: "copy_text", arguments: #"{"text":"   \n  "}"#, expected: .emptyValue(field: "text"),
             "whitespace-only copy_text")
+        for blank in [#"\u3164"#, #"\u2800"#, #"\u200B\u200D\u2060"#, #"\uFFFC"#, #"\u0301"#, "\u{1D159}"] {
+            expectValidationError(
+                name: "copy_text", arguments: #"{"text":"\#(blank)"}"#,
+                expected: .emptyValue(field: "text"), "blank-rendering copy_text")
+        }
         expectValidationError(
             name: "copy_text",
             arguments: #"{"text":""# + String(repeating: "x", count: LookTool.copyTextLimit + 1) + #""}"#,
