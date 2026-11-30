@@ -10,7 +10,12 @@ struct PaletteFrame: Equatable {
 @MainActor
 @Observable
 final class PaletteState {
-    var mode: PaletteMode = .launcher { didSet { restoredSelection = nil } }
+    var mode: PaletteMode = .launcher {
+        didSet {
+            restoredSelection = nil
+            if oldValue != mode { onModeChanged?(oldValue, mode) }
+        }
+    }
     /// The screens below `mode`, innermost last: a summon starts a new one, navigating pushes on.
     private(set) var backStack: [PaletteFrame] = []
     var query: String = "" { didSet { restoredSelection = nil } }
@@ -77,6 +82,8 @@ final class PaletteState {
     var menuQuery = ""
     /// Fired when `menuOpen` flips, so the panel can hide the caret without a focus swap.
     @ObservationIgnored var onMenuOpenChanged: ((Bool) -> Void)?
+    /// Fired synchronously when `mode` changes, so screens like Look cancel on every exit path.
+    @ObservationIgnored var onModeChanged: ((PaletteMode, PaletteMode) -> Void)?
     /// A fresh presentation resets a long popover to the row it opens with.
     private(set) var menuPresentationToken = UUID()
 
@@ -98,7 +105,7 @@ final class PaletteState {
     }
 
     func push(mode: PaletteMode) {
-        if !self.mode.isNativeEditor {
+        if !self.mode.isNativeEditor, self.mode != .look {
             backStack.append(PaletteFrame(mode: self.mode, query: query, selection: selection))
         }
         replace(mode: mode)
@@ -117,7 +124,9 @@ final class PaletteState {
 
     /// Tab's step deeper into the ring: the screen crossed from is the step back, query and all.
     func pushCarryingQuery(mode: PaletteMode) {
-        backStack.append(PaletteFrame(mode: self.mode, query: query, selection: selection))
+        if self.mode != .look {
+            backStack.append(PaletteFrame(mode: self.mode, query: query, selection: selection))
+        }
         self.mode = mode
     }
 

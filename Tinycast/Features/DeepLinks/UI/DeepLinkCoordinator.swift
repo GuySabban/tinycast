@@ -152,7 +152,9 @@ final class DeepLinkCoordinator {
         runAfterConsent(
             name: hotKeys.displayName(of: action), input: input,
             key: DeepLinkConsentPolicy.key(entryID: entryID, input: input),
-            asks: DeepLinkConsentPolicy.requiresConsent(action, input: input), source: source
+            asks: DeepLinkConsentPolicy.requiresConsent(action, input: input),
+            allowsAlwaysAllow: DeepLinkConsentPolicy.allowsStandingApproval(action),
+            source: source
         ) { [weak self] in
             // The question was a wait, and a feature switched off meanwhile must still win.
             guard let self, core.allowsHotKeyAction(action) else { return }
@@ -205,10 +207,13 @@ final class DeepLinkCoordinator {
 
     /// One question at a time; a link arriving meanwhile is dropped, since nobody saw it.
     private func runAfterConsent(
-        name: String, input: DeepLinkInput, key: String, asks: Bool, source: DeepLinkSource,
+        name: String, input: DeepLinkInput, key: String, asks: Bool,
+        allowsAlwaysAllow: Bool = true, source: DeepLinkSource,
         _ body: @escaping @MainActor () -> Void
     ) {
-        guard asks, source == .outside, !settings.allowedDeepLinks.contains(key) else {
+        guard asks, source == .outside,
+            !(allowsAlwaysAllow && settings.allowedDeepLinks.contains(key))
+        else {
             return body()
         }
         guard !isAskingConsent else {
@@ -217,10 +222,11 @@ final class DeepLinkCoordinator {
         }
         isAskingConsent = true
         Task {
-            let choice = await askConsent(name: name, input: input)
+            let choice = await askConsent(
+                name: name, input: input, allowsAlwaysAllow: allowsAlwaysAllow)
             isAskingConsent = false
             guard choice != .cancel else { return }
-            if choice == .alwaysAllow, !settings.allowedDeepLinks.contains(key) {
+            if allowsAlwaysAllow, choice == .alwaysAllow, !settings.allowedDeepLinks.contains(key) {
                 settings.allowedDeepLinks.append(key)
             }
             body()
@@ -228,7 +234,9 @@ final class DeepLinkCoordinator {
     }
 
     /// Cancel is the default: the panel takes key, and a stray Return must not run anything.
-    private func askConsent(name: String, input: DeepLinkInput) async -> ConsentChoice {
+    private func askConsent(
+        name: String, input: DeepLinkInput, allowsAlwaysAllow: Bool
+    ) async -> ConsentChoice {
         let message =
             input.isEmpty
             ? String(localized: "An app or web page asked Tinycast to run this. Allow only links you trust.")
@@ -237,17 +245,29 @@ final class DeepLinkCoordinator {
                     An app or web page asked Tinycast to run this with “\(input.summary)”. \
                     Allow only links you trust.
                     """)
+        if allowsAlwaysAllow {
+            let answer = await core.choose(
+                title: String(localized: "Run “\(name)” from a link?"),
+                message: message,
+                symbol: "link",
+                options: [
+                    DialogAction(title: String(localized: "Always Allow")),
+                    DialogAction(title: String(localized: "Run Once")),
+                    DialogAction(title: String(localized: "Cancel"), role: .cancel)
+                ],
+                defaultIndex: ConsentChoice.cancel.rawValue)
+            return ConsentChoice(rawValue: answer) ?? .cancel
+        }
         let answer = await core.choose(
             title: String(localized: "Run “\(name)” from a link?"),
             message: message,
             symbol: "link",
             options: [
-                DialogAction(title: String(localized: "Always Allow")),
                 DialogAction(title: String(localized: "Run Once")),
                 DialogAction(title: String(localized: "Cancel"), role: .cancel)
             ],
-            defaultIndex: ConsentChoice.cancel.rawValue)
-        return ConsentChoice(rawValue: answer) ?? .cancel
+            defaultIndex: 1)
+        return answer == 0 ? .runOnce : .cancel
     }
 
     /// Input reaches the targets that take it; everything else runs as its hotkey would.

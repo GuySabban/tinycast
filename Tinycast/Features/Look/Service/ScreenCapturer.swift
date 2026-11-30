@@ -24,8 +24,11 @@ enum ScreenCapturer {
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw Failure.noDisplay
         }
-        // By application, not by window: the palette, its menu, HUDs and dialogs all leave at once.
-        let own = content.applications.filter { $0.processID == getpid() }
+        // By process and bundle ID: excludes the palette, HUDs, dialogs, and the Settings process.
+        let ownBundleID = Bundle.main.bundleIdentifier
+        let own = content.applications.filter {
+            $0.processID == getpid() || (ownBundleID != nil && $0.bundleIdentifier == ownBundleID)
+        }
         let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
         let size = LookCaptureSize.pixels(
             width: display.width, height: display.height, scale: Double(filter.pointPixelScale))

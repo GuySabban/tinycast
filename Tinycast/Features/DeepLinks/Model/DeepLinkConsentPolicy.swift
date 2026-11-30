@@ -7,6 +7,20 @@ enum DeepLinkConsentPolicy {
         !input.isEmpty || requiresConsent(action)
     }
 
+    /// Whether "Always Allow" may grant standing approval; Look asks every time (T27).
+    static func allowsStandingApproval(_ action: HotKeyAction) -> Bool {
+        action != .command(.look)
+    }
+
+    /// Whether an external link must prompt given the user's previously remembered keys.
+    static func needsPrompt(
+        _ action: HotKeyAction, input: DeepLinkInput, key: String, allowedKeys: [String]
+    ) -> Bool {
+        guard requiresConsent(action, input: input) else { return false }
+        guard allowsStandingApproval(action) else { return true }
+        return !allowedKeys.contains(key)
+    }
+
     /// The row alone, or the row with the exact input, so a grant never covers other input.
     static func key(entryID: String, input: DeepLinkInput) -> String {
         // A snippet's ID is a path and may hold a `?`; encoded, the first `?` is always the split.
@@ -46,7 +60,7 @@ enum DeepLinkConsentPolicy {
         switch id {
         case .fixGrammar, .rewrite, .translate, .summarize, .pasteSequentially, .openCamera,
             .joinNextMeeting, .copyMeetingLink, .openInCalendar, .captureWindowLayout, .openInBrowser,
-            .runShellCommand, .searchWeb, .switchToPreviousRoom, .tidyCurrentRoom, .quit:
+            .runShellCommand, .searchWeb, .look, .switchToPreviousRoom, .tidyCurrentRoom, .quit:
             true
         case .quickAI, .aiChat, .calculatorHistory, .clipboardHistory, .searchEmoji, .searchFiles,
             .searchMenuItems, .switchWindows, .switchWindowsBackwards, .createCustomCommand,

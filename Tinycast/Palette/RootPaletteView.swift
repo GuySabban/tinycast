@@ -121,6 +121,8 @@ struct RootPaletteView: View {
                 vm: vm, metrics: metrics, chat: quickAI,
                 coordinator: core.quickAICoordinator, chatCoordinator: core.aiChatCoordinator,
                 openAttachments: toggleAIAttachments)
+        case .look:
+            return LookScreen(coordinator: core.lookCoordinator, vm: vm)
         case .aiHistory:
             return ChatHistoryScreen(
                 history: core.chatHistory, chat: quickAI, coordinator: core.quickAICoordinator,
@@ -603,7 +605,7 @@ struct RootPaletteView: View {
                 guard command || option else {
                     guard !vm.isComposing else { return .ignored }
                     // The fallback for a hidden-field screen with no control focused to answer.
-                    let answersWithoutFocus = screen.hidesSearchField && screen.rows.isEmpty
+                    let answersWithoutFocus = screen.hidesSearchField
                     guard searchFocused || answersWithoutFocus else { return .ignored }
                     activateSelection()
                     return .handled
@@ -624,6 +626,9 @@ struct RootPaletteView: View {
                 // An open control list owns Escape before the palette beneath it.
                 if vm.isControlListOpen { return .ignored }
                 if vm.isComposing, !menuOpen { return .ignored }
+                if vm.mode == .look, !menuOpen, core.lookCoordinator.cancelRunningAct() {
+                    return .handled
+                }
                 switch PaletteEscapeAction.resolve(
                     menuOpen: menuOpen, menuQuery: vm.menuQuery,
                     argumentFocused: argumentFocused != nil, query: vm.query, mode: vm.mode,
@@ -706,6 +711,15 @@ struct RootPaletteView: View {
                     ASCIIKeyboardLayout.matches(press.key, character: "p")
                 else { return .ignored }
                 return performFilterAction() ? .handled : .ignored
+            }
+            .onKeyPress(phases: .down) { press in
+                guard press.modifiers == .command,
+                    ASCIIKeyboardLayout.matches(press.key, character: "l"),
+                    vm.mode == .launcher, !menuOpen, !vm.isControlListOpen,
+                    core.lookCoordinator.isEnabled
+                else { return .ignored }
+                core.lookCoordinator.start()
+                return .handled
             }
     }
 

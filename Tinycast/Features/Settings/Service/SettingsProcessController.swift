@@ -242,6 +242,8 @@ final class SettingsProcessController {
             core.webSearchCoordinator.cancelSearch()
         case .webSearchKeyChanged(let removed):
             core.webSearchCoordinator.keyDidChange(removed: removed)
+        case .lookDisabled:
+            core.lookCoordinator.applyEnabled()
         case .showSupport:
             core.supportCoordinator.showSupport()
         case .showOnboarding:
