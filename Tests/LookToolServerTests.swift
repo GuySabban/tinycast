@@ -291,6 +291,92 @@ struct LookToolServerTests {
         let late = await pending
         expect((late?.isError ?? true) && lateWrites == 0, "Approval after the turn ended writes nothing")
         expect(stopping.receipts.isEmpty, "Nothing recorded for a dialog the turn end dismissed")
+
+        func server(_ handlers: LookToolServer.Handlers, deadline: Duration = .seconds(10)) async throws
+            -> (LookToolServer, Client)
+        {
+            let server = LookToolServer(deadline: .now.advanced(by: deadline), handlers: handlers)
+            return (server, try await connect(server))
+        }
+        let event = #"{"title":"Dentist","start":"2026-12-03T10:00:00+02:00"}"#
+
+        // Each guard below is the only thing standing between its case and a write or a prompt.
+        var endedDuringDialog: LookToolServer?
+        var accessAsked = 0
+        var guardedWrites = 0
+        let (afterDialog, afterDialogClient) = try await server(.init(
+            copyText: { _ in true },
+            confirmChange: { _ in endedDuringDialog?.cancelDispatch(); return true },
+            requestReminderAccess: { accessAsked += 1; return true },
+            createReminder: { _, _, _ in guardedWrites += 1; return true }))
+        endedDuringDialog = afterDialog
+        defer { afterDialog.stop(); afterDialogClient.session.invalidateAndCancel() }
+        let endedOne = try? await afterDialogClient.request(Self.call("reminder_create", arguments: reminder))
+        expect((endedOne?.isError ?? true) && accessAsked == 0 && guardedWrites == 0 && afterDialog.receipts.isEmpty,
+               "A turn that ended during the dialog never reaches the Reminders prompt")
+
+        var endedDuringPrompt: LookToolServer?
+        let (afterPrompt, afterPromptClient) = try await server(.init(
+            copyText: { _ in true },
+            confirmChange: { _ in true },
+            requestReminderAccess: { endedDuringPrompt?.cancelDispatch(); return false },
+            createReminder: { _, _, _ in guardedWrites += 1; return true }))
+        endedDuringPrompt = afterPrompt
+        defer { afterPrompt.stop(); afterPromptClient.session.invalidateAndCancel() }
+        let endedTwo = try? await afterPromptClient.request(Self.call("reminder_create", arguments: reminder))
+        expect((endedTwo?.isError ?? true) && guardedWrites == 0 && afterPrompt.receipts.isEmpty,
+               "A turn that ended during the Reminders prompt writes and records nothing")
+
+        var calendarOn = true
+        let (switchedOff, switchedOffClient) = try await server(.init(
+            copyText: { _ in true },
+            canDraftCalendarEvent: { calendarOn },
+            confirmChange: { _ in calendarOn = false; return true },
+            createCalendarEvent: { _, _, _, _, _ in guardedWrites += 1; return true }))
+        defer { switchedOff.stop(); switchedOffClient.session.invalidateAndCancel() }
+        let offAtWrite = try await switchedOffClient.request(Self.call("calendar_create_event", arguments: event))
+        expect(offAtWrite.isError && guardedWrites == 0 && switchedOff.receipts.last?.outcome == .failed,
+               "Calendar switched off while the dialog was open means no write")
+
+        var dialogs = 0
+        let (firstOpen, firstOpenSignal) = AsyncStream<Void>.makeStream()
+        let (release, releaseSignal) = AsyncStream<Void>.makeStream()
+        let (busy, busyClient) = try await server(.init(
+            copyText: { _ in true },
+            canDraftCalendarEvent: { true },
+            confirmChange: { _ in
+                dialogs += 1
+                firstOpenSignal.yield()
+                for await _ in release { break }
+                return true
+            },
+            createCalendarEvent: { _, _, _, _, _ in guardedWrites += 1; return true },
+            requestReminderAccess: { true },
+            createReminder: { _, _, _ in guardedWrites += 1; return true }))
+        defer { busy.stop(); busyClient.session.invalidateAndCancel() }
+        async let first = try? busyClient.request(Self.call("reminder_create", arguments: reminder))
+        for await _ in firstOpen { break }
+        let second = try await busyClient.request(Self.call("calendar_create_event", arguments: event))
+        expect(second.isError && dialogs == 1 && guardedWrites == 0, "A second change cannot open a dialog over the first")
+        releaseSignal.yield()
+        let firstResult = await first
+        expect(firstResult?.isError == false && dialogs == 1 && guardedWrites == 1,
+               "The first dialog still completes its one write")
+
+        let (timed, timedClient) = try await server(.init(
+            copyText: { _ in true },
+            canDraftCalendarEvent: { true },
+            confirmChange: { _ in
+                try? await Task.sleep(for: .seconds(5))
+                return true
+            },
+            createCalendarEvent: { _, _, _, _, _ in guardedWrites += 1; return true }), deadline: .milliseconds(400))
+        defer { timed.stop(); timedClient.session.invalidateAndCancel() }
+        let clock = ContinuousClock.now
+        let expired = try? await timedClient.request(Self.call("calendar_create_event", arguments: event))
+        expect((expired?.isError ?? true) && guardedWrites == 1 && timed.receipts.isEmpty
+               && ContinuousClock.now - clock < .seconds(3),
+               "The deadline dismisses a tier B dialog and its late approval writes nothing")
     }
 
     private static func openURLRequiresConfirmationAndRespectsCancellation() async throws {
