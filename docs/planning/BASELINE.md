@@ -701,6 +701,38 @@ clipboard sink, including copies during cancelled and timed-out act turns and a 
 This does not validate the real Codex endpoint, personal MCP process and network isolation,
 actual pasteboard/history, timings or on-disk traces on the owner's Mac.
 
+## Phase L step 12: Look closeout (2026-11-30)
+
+Devin VM: macOS 26.6.2 (25G83), arm64, Xcode 27.0 RC (27A266a), Dark mode, global
+`AppleLanguages` set to `en-US`. The comparison is the post-v0.17.0 baseline above and the
+step 11 tip `7cc870e2` (PR #24), not the original Phase 0 counts.
+
+| Check | On the VM |
+| --- | --- |
+| `./Scripts/run-tests.sh` | 131 of 132 pass in 181 s initially and 151 s after review, including the strengthened Look cases. Only `NotesEditorTests` fails, as on plain upstream v0.17.0 (PR #19) and at step 11 |
+| `./Scripts/lint.sh` | `✓ lint-clean`; 79 SwiftLint warnings, unchanged from v0.17.0/step 11 |
+| Debug build, `CODE_SIGNING_ALLOWED=NO` | `BUILD SUCCEEDED`; only the two baseline AppIntents metadata warnings initially, no warnings on the incremental rerun after review |
+| Model purity grep | No matches |
+| Look strings | 75 distinct keys from the compiler's Look and changed-seam extractions, checked for all eight translations; no gaps or catalog changes |
+
+The historical local-time-sensitive "8 o'clock" assertion in `LookTests` was removed with
+`LookDetector` in step 6. It is not a caveat for this revision.
+
+The offline `LookTurnsTests` fixture supplies hostile window metadata and a misleading
+“Summarize this page” suggestion, then simulates hostile tool calls after that row is chosen.
+The shipped listener refuses mail send, direct calendar save, shell, malformed copy/draft
+arguments and an FTP URL with a host. The full HTTPS URL reaches the confirmation callback,
+is declined, and the resulting receipt is ineligible for hand-over under the same predicate
+the coordinator uses. `LookCoordinatorTests` separately checks that a declined receipt keeps
+Look open; `LookToolServerTests` independently verifies that its call allowlist blocks a valid
+call even when a handler exists for it. The synthetic image and local fixture do not measure
+live model suggestions, inspect a real dialog, or establish actual personal MCP isolation.
+
+The signed M3/macOS 27.2 checks are deferred and listed separately in the
+[Look feature document](../features/look.md#checks-deferred-to-the-owners-mac). VM timings and
+memory are not acceptance measurements. No runtime code, outbound permissions or payloads
+changed in step 12.
+
 ## Repository
 
 On 2026-11-13 the clone was arranged as `RISKS_AND_DECISIONS.md` section 4 describes. `upstream` is

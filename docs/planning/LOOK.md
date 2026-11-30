@@ -567,6 +567,32 @@ service edits. Existing `AIToolServerSession` sufficed for the MCP server itself
 AI rows for the endpoint and cancellation checks, plus two harness entries (23 lines added and
 one changed in the test runner). No launcher seam changed in step 9.
 
+### Actual footprint at step 12
+
+**The original budget and the roadmap's 20% tolerance were missed.** The table below measures
+the shipped Look changes from PR #19 (`2241daa5`, after steps 1–6) through PR #24 (`7cc870e2`,
+after step 11), using `git diff --numstat`. These are inserted/deleted lines, not net lines;
+replacements count on both sides. Fork-owned files and planning docs are excluded. The earlier
+reader's removal is already in the starting tree. See the [ledger](FORK_LEDGER.md) for symbols.
+
+| Existing files | Added | Deleted |
+| --- | ---: | ---: |
+| `Launcher/Model/CommandID.swift`, `Launcher/UI/LauncherCoordinator.swift`, `Launcher/Model/CommandCatalog.swift` | 8 | 2 |
+| `PaletteMode.swift`, `RootPaletteView.swift`, `PaletteWindowController.swift`, `PaletteState.swift` | 31 | 4 |
+| `AppCore.swift`, `AppCore+SettingsProcess.swift` | 81 | 0 |
+| Deep-link consent policy and coordinator | 44 | 10 |
+| Calendar draft, store, coordinator and editor | 102 | 11 |
+| AI settings and Settings IPC | 4 | 0 |
+| Codex app-server client and turn runner | 31 | 9 |
+| Shared dialog controller, panel and view | 92 | 44 |
+| `Scripts/run-tests.sh` | 83 | 1 |
+| Generated `project.pbxproj` | 80 | 0 |
+| `Localizable.xcstrings` (raw diff, includes formatting) | 3,464 | 188 |
+
+`AppCore.swift` alone added 79 lines against the estimate of 2. `RootPaletteView.swift` added
+15 and deleted 1 against about 5 additions. Step 12 records this overrun; it does not restructure
+the seams or change Look's behavior.
+
 ## 15. Risks
 
 - **A person approves a harmful call.** The design narrows what can be asked and shows it in full;

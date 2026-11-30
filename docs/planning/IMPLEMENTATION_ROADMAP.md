@@ -409,6 +409,10 @@ New:
 12. **Strings, checks, hands-on run, upstream merge, feature document:** the targets in `LOOK.md`
     section 11, the injection checks below, `docs/features/look.md` with its invariants, the
     ledger. **Look is usable from here.**
+    Closeout: upstream v0.17.0 already landed in PR #19. The VM evidence is in `BASELINE.md`;
+    the [feature document](../features/look.md#checks-deferred-to-the-owners-mac) lists the
+    remaining owner-Mac checks. The original seam budget was missed (`LOOK.md` section 14);
+    this step records the footprint without refactoring it. D46(a) and D53(a) are unchanged.
 13. **Confirmation dialog and the first tier B tools:** the dialog that shows every argument;
     `calendar_read`, `calendar_create_event`, `reminder_create`.
 14. **Safari tools:** `safari_read_tab`, `safari_open_tab`; the Automation permission.
@@ -461,6 +465,12 @@ and both AI turns are hands-on.
   the right place.
 - Harnesses, lint and build are clean, and changed lines are within 20% of the seam budget in
   `LOOK.md` section 14.
+
+Step 12 exercises the application-side guards against simulated hostile model calls with an
+offline fixture. It does not stand in for the ten-screen live injection run. The URL acceptance
+check is for browser navigation via `open_url`; `maps_directions` remains an unconfirmed
+hand-over as agreed in step 11. The harnesses, build and lint are compared to the post-v0.17.0 baseline,
+which records the existing `NotesEditorTests` failure.
 
 ### Hours
 

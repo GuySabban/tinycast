@@ -9,6 +9,7 @@ struct LookToolServerTests {
 
     static func main() async throws {
         try await servesTierAToolsWithTheTurnToken()
+        try await refusesValidCallsOutsideTheAllowlist()
         try await openURLRequiresConfirmationAndRespectsCancellation()
         try await elapsedDeadlineRefusesCopy()
         try await idleAndClosedConnectionsCannotDispatch()
@@ -112,6 +113,25 @@ struct LookToolServerTests {
         expect(!server.consents(to: .init(handle: "look", tool: "copy_text")), "No approval after stop")
         let stopped = try? await client.request(copy)
         expect(stopped == nil && copies.count == 1, "Stopped listener does not dispatch")
+    }
+
+    private static func refusesValidCallsOutsideTheAllowlist() async throws {
+        var copies: [String] = []
+        let server = LookToolServer(
+            deadline: .now.advanced(by: .seconds(10)),
+            allowedTools: [.openURL],
+            handlers: .init(copyText: { copies.append($0); return true }))
+        defer { server.stop() }
+        guard case .url(let url, _, let token) = try await server.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        server.arm()
+        let client = Client(url: URL(string: url)!, token: token)
+        defer { client.session.invalidateAndCancel() }
+
+        let reply = try await client.request(Self.call("copy_text", arguments: #"{"text":"Valid copy"}"#))
+        expect(reply.isError && copies.isEmpty && server.receipts.isEmpty,
+               "Valid copy_text outside the allowlist cannot dispatch")
     }
 
     private static func openURLRequiresConfirmationAndRespectsCancellation() async throws {
