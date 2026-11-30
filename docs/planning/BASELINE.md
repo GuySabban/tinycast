@@ -692,11 +692,14 @@ After merging `universal-launcher` with upstream v0.17.0 (PR #19) in, on 2026-11
 | Model purity grep | **Pass.** Nothing. |
 | Debug build, `CODE_SIGNING_ALLOWED=NO` | **Pass.** No new warnings; the final incremental build reports only the known AppIntents metadata warning. |
 
-`LookToolServerTests` connects to the shipped listener over HTTP and exercises authorization,
-non-loopback refusal, typed validation, the ninth call, the deadline and listener shutdown.
-`LookTurnsTests` drives the shipped Codex protocol with an offline fixture, a synthetic image and an
-injected clipboard sink. This does not validate the real Codex endpoint, personal MCP process and
-network isolation, actual pasteboard/history, timings or on-disk traces on the owner's Mac.
+The table records the initial step 9 VM run. The review follow-up adds a dedicated
+`LookCodexEndpointTests` harness for account, provider and endpoint refusal. `LookToolServerTests`
+uses the shipped HTTP listener for authorization, non-loopback refusal, typed validation,
+the ninth call, header and turn deadlines, peer close and listener shutdown. `LookTurnsTests`
+drives the shipped Codex protocol with an offline fixture, a synthetic image and an injected
+clipboard sink, including copies during cancelled and timed-out act turns and a hung suggest turn.
+This does not validate the real Codex endpoint, personal MCP process and network isolation,
+actual pasteboard/history, timings or on-disk traces on the owner's Mac.
 
 ## Repository
 

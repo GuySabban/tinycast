@@ -230,7 +230,8 @@ a fixed length, and are never executed: a title is a label, and what runs is dec
 turn under section 7's checks.
 
 While the turn runs, the Look screen is already open with the field usable, so the person can type
-their own action without waiting for suggestions.
+their own action without waiting for suggestions. The tool-free turn has its own 60 s deadline
+from start, including Codex startup and endpoint checks. It does not spend the act turn's budget.
 
 ### 5.2 Choose
 
@@ -263,6 +264,31 @@ On the Look screen, under the chosen action: one line per tool call ("Opened the
 "Drafted a reply in Mail"), then the model's text, drawn as plain text with links that need a
 click. A tool that hands over to another window (the event editor, a Mail draft) closes the Look
 after the hand-over.
+
+Step 9 returns the attempted copy text and the pasteboard outcome, including copies completed
+before cancellation, a timeout or another turn failure. The act still throws on failure; if a
+copy was attempted, the thrown result carries those receipts and the underlying error. Rendering
+them on the Look screen belongs to step 10.
+
+#### Step 8 review follow-ups reached in step 9
+
+| Finding | Step 9 result |
+| --- | --- |
+| Blank suggestion titles and blank clipboard text | Both are reachable through the new turns and are now rejected. Other tools' titles are not reached by these turns. |
+| Persian ZWNJ in a suggestion label | Preserved between letters. The sanitizer still strips bidi controls and ignores standalone joiners when deciding if a label is blank. |
+| Unicode in copy text | Plain Hebrew, ZWJ emoji and Persian ZWNJ are copied as written. RLM/LRM are still rejected under the existing bidi policy, which affects Hebrew containing those marks. |
+| Other single-line tool fields and private/localhost web URLs | Deferred: no tool taking those fields or opening URLs is exposed in step 9. |
+
+The loopback tool listener caps concurrent request handlers and rejects new connections when
+full rather than intentionally holding them for later execution. Incomplete headers time out
+after 250 ms; an authenticated request must be ready to dispatch within 1 s. The listener refuses
+observed peer closes and rechecks the turn deadline at dispatch. This limits idle-slot starvation;
+it is not protection against sustained local flooding or against a client giving up silently
+without closing its connection.
+
+Live Codex validation still needs to establish whether `OPENAI_API_BASE`, lowercase environment
+variants or `HTTPS_PROXY` affect its destination. The offline fixture cannot answer that, and
+step 9 did not change those inputs or relax the existing endpoint guards.
 
 ## 6. Codex and tools: what the route can and cannot do
 
