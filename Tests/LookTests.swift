@@ -51,7 +51,8 @@ struct LookTests {
             let marks = ["\u{34F}", "\u{FE00}", "\u{E0100}", "\u{180B}", "\u{17B4}"].flatMap {
                 ["a" + String(repeating: $0, count: 100) + "b", "a" + String(repeating: " " + $0, count: 100) + "b"]
             }
-            for invisible in ["a\u{200B}b", "a\u{200D}b", "a\u{E0041}b", "a\tb", "a  b", "a\u{A0}\u{A0}b"] + marks {
+            let plain = ["a\u{200B}b", "a\u{200D}b", "a\u{E0041}b", "a\tb", "a  b", "a\u{A0}\u{A0}b", "a\u{3164} b"]
+            for invisible in plain + marks {
                 expectValidationError(
                     name: tool, arguments: prefix + #""notes":\#(json(invisible))}"#,
                     expected: .invalidCharacters(field: "notes"), "\(tool) notes refuse \(invisible.debugDescription)")

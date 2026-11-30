@@ -456,7 +456,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
                 throw .invalidCharacters(field: field)
             }
             // An invisible mark is kept only where it shapes the visible character right before it.
-            if scalar.properties.isDefaultIgnorableCodePoint {
+            if scalar.properties.isDefaultIgnorableCodePoint, Self.isMark(scalar) {
                 guard followsVisible else { throw .invalidCharacters(field: field) }
                 followsVisible = false
                 continue
