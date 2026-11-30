@@ -272,6 +272,12 @@ final class AppCore {
                 case .failed(let message): .failed(message)
                 case .connected: .connected
                 }
+            let isChatGPTAccount: Bool =
+                if case .account(let account) = self.chatGPTSubscription.access {
+                    !account.usesAPIKey
+                } else {
+                    false
+                }
             let preferred: String? =
                 if case .codex(let id, _) = self.aiSettings.defaultModel { id } else { nil }
             return LookCodexReadiness.resolve(
@@ -279,6 +285,7 @@ final class AppCore {
                     aiEnabled: self.settings.aiEnabled,
                     codexEnabled: self.aiSettings.enabledInstalledProviders.contains(.codex),
                     connection: connection,
+                    isChatGPTAccount: isChatGPTAccount,
                     models: self.chatGPTSubscription.models.map {
                         .init(id: $0.id, isDefault: $0.isDefault)
                     },

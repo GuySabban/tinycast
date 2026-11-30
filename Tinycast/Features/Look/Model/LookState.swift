@@ -19,8 +19,21 @@ enum LookCodexReadiness: Equatable, Sendable {
         let aiEnabled: Bool
         let codexEnabled: Bool
         let connection: Connection
+        let isChatGPTAccount: Bool
         let models: [Model]
         let preferredModelID: String?
+
+        init(
+            aiEnabled: Bool, codexEnabled: Bool, connection: Connection,
+            isChatGPTAccount: Bool = true, models: [Model], preferredModelID: String?
+        ) {
+            self.aiEnabled = aiEnabled
+            self.codexEnabled = codexEnabled
+            self.connection = connection
+            self.isChatGPTAccount = isChatGPTAccount
+            self.models = models
+            self.preferredModelID = preferredModelID
+        }
     }
 
     case ready(model: String)
@@ -44,6 +57,7 @@ enum LookCodexReadiness: Equatable, Sendable {
         case .failed(let message):
             return .unavailable(message)
         case .connected:
+            guard snapshot.isChatGPTAccount else { return .signedOut }
             if let preferred = snapshot.preferredModelID,
                 snapshot.models.contains(where: { $0.id == preferred })
             {

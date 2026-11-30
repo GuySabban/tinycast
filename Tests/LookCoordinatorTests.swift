@@ -118,6 +118,11 @@ private func runAll() async {
         check(
             LookCodexReadiness.resolve(.init(
                 aiEnabled: true, codexEnabled: true, connection: .connected,
+                isChatGPTAccount: false, models: models, preferredModelID: "gpt-5.4")) == .signedOut,
+            "API-key or custom-provider Codex sign-in rejected before capture")
+        check(
+            LookCodexReadiness.resolve(.init(
+                aiEnabled: true, codexEnabled: true, connection: .connected,
                 models: models, preferredModelID: "gpt-5.4")) == .ready(model: "gpt-5.4"),
             "Preferred Codex model chosen when present")
         check(
