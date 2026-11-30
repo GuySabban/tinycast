@@ -156,7 +156,10 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .copyText:
             Self.objectSchema(
-                properties: ["text": .object(["type": .string("string")])],
+                properties: ["text": .object([
+                    "type": .string("string"), "description": .string("Plain text to put on the clipboard."),
+                    "minLength": .number(1), "maxLength": .number(Double(Self.copyTextLimit)),
+                ])],
                 required: ["text"])
         case .calendarDraftEvent, .calendarCreateEvent:
             Self.objectSchema(
@@ -253,6 +256,9 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .copyText:
             let text = try requiredMultiline("text", in: fields, max: Self.copyTextLimit)
+            guard text.unicodeScalars.contains(where: LookTextVisibility.isVisibleBase) else {
+                throw .emptyValue(field: "text")
+            }
             return .copyText(text: text)
 
         case .calendarDraftEvent, .calendarCreateEvent:
@@ -610,6 +616,21 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         case 4, 6, 9, 11: 30
         case 2: (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28
         default: 0
+        }
+    }
+}
+
+enum LookTextVisibility {
+    static func isVisibleBase(_ scalar: Unicode.Scalar) -> Bool {
+        guard !scalar.properties.isWhitespace, !scalar.properties.isDefaultIgnorableCodePoint else { return false }
+        switch scalar.value {
+        case 0x2800, 0xFFFC, 0x1D159: return false
+        default: break
+        }
+        return switch scalar.properties.generalCategory {
+        case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator,
+            .nonspacingMark, .spacingMark, .enclosingMark: false
+        default: true
         }
     }
 }

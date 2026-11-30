@@ -394,7 +394,9 @@ New:
    `LookSuggestion.parse` rejects unknown symbols rather than substituting a fallback.
 9. **The two turns:** the suggest turn with no tools; `LookToolServer` on loopback with a per-turn
    token; the act turn with `copy_text` only, the 8-call and 60 s bounds, cancellation, and the
-   person's own MCP servers off. D49 (a) allows these tools only under `LOOK.md` section 8.
+   person's own MCP servers off. D49 (a) allows these tools only under `LOOK.md` section 8. Built
+   with the recommended D46 (a) loopback route and per-turn process, D53's same model, and the
+   spike's OpenAI endpoint preflight. Live MCP isolation is still a pre-shipping owner check.
 10. **Coordinator, screen and seam edits:** `LookCoordinator`, `PaletteMode.look`, `LookScreen`
     (suggestions, the "Write your own action" field, result lines, the permission and no-Codex
     rows), the one-time notice (D37), `LookSettingsStore`, `CommandID.look`, deep-link consent, ⌘L.

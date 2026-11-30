@@ -7,7 +7,7 @@ Spotcast gives it: calendar, mail, the browser, and later wider control of the M
 - **Status:** rewritten on 2026-11-22 to the owner's new design. The owner approved the
   decisions listed in section 13 by merging PR #15 or, for D49, by explicitly choosing (a).
   The owner ran the step 5 spike: act passed, suggest worked on four screens, and MCP isolation
-  was inconclusive (section 12). The app feature is not built.
+  was inconclusive (section 12). Capture, models and turns are built; the launcher UI is not wired.
   The earlier design read the screen on-device (Vision, `NSDataDetector`,
   an optional Tesseract) and showed one row per detected item. The owner dropped it the same day:
   on his Mac `LookTests` failed three Hebrew checks (140 passed: Hebrew text gave times only, no day
@@ -230,7 +230,8 @@ a fixed length, and are never executed: a title is a label, and what runs is dec
 turn under section 7's checks.
 
 While the turn runs, the Look screen is already open with the field usable, so the person can type
-their own action without waiting for suggestions.
+their own action without waiting for suggestions. The tool-free turn has its own 60 s deadline
+from start, including Codex startup and endpoint checks. It does not spend the act turn's budget.
 
 ### 5.2 Choose
 
@@ -249,8 +250,9 @@ A second turn, on a new thread, with:
 
 The model calls tools; Spotcast validates each call, asks where the tier says so, runs it, and
 returns the result. The turn ends with a short text answer. Bounds: at most 8 tool calls and 60 s
-per Look (both to be tuned in step 9), and Escape stops the turn (`turn/interrupt`, which
-`CodexTurnRunner` already sends) and declines any call still waiting.
+per Look (step 9 kept both recommended bounds). The caller cancels the act task to stop the turn:
+the copy gate closes, `CodexTurnRunner` queues `turn/interrupt` when it has the turn ID, and the
+per-turn client and listener shut down. The Escape wiring belongs to step 10.
 
 Why a new thread rather than continuing the first: the act turn then carries only what Spotcast
 put in it, and the suggest turn's reasoning about on-screen text is not carried over. It costs a
@@ -262,6 +264,31 @@ On the Look screen, under the chosen action: one line per tool call ("Opened the
 "Drafted a reply in Mail"), then the model's text, drawn as plain text with links that need a
 click. A tool that hands over to another window (the event editor, a Mail draft) closes the Look
 after the hand-over.
+
+Step 9 returns the attempted copy text and the pasteboard outcome, including copies completed
+before cancellation, a timeout or another turn failure. The act still throws on failure; if a
+copy was attempted, the thrown result carries those receipts and the underlying error. Rendering
+them on the Look screen belongs to step 10.
+
+#### Step 8 review follow-ups reached in step 9
+
+| Finding | Step 9 result |
+| --- | --- |
+| Blank suggestion titles and blank clipboard text | Both are reachable through the new turns and are now rejected. Other tools' titles are not reached by these turns. |
+| Persian ZWNJ in a suggestion label | Preserved between letters. The sanitizer still strips bidi controls and ignores standalone joiners when deciding if a label is blank. |
+| Unicode in copy text | Plain Hebrew, ZWJ emoji and Persian ZWNJ are copied as written. RLM/LRM are still rejected under the existing bidi policy, which affects Hebrew containing those marks. |
+| Other single-line tool fields and private/localhost web URLs | Deferred: no tool taking those fields or opening URLs is exposed in step 9. |
+
+The loopback tool listener caps concurrent request handlers and rejects new connections when
+full rather than intentionally holding them for later execution. Incomplete headers time out
+after 250 ms; an authenticated request must be ready to dispatch within 1 s. The listener refuses
+observed peer closes and rechecks the turn deadline at dispatch. This limits idle-slot starvation;
+it is not protection against sustained local flooding or against a client giving up silently
+without closing its connection.
+
+Live Codex validation still needs to establish whether `OPENAI_API_BASE`, lowercase environment
+variants or `HTTPS_PROXY` affect its destination. The offline fixture cannot answer that, and
+step 9 did not change those inputs or relax the existing endpoint guards.
 
 ## 6. Codex and tools: what the route can and cannot do
 
@@ -291,6 +318,12 @@ A Spotcast-owned MCP server on loopback, built like `OpenCodeMCPBridge`, handed 
   them, is answered "accept" for Look's server only and "decline" for anything else.
 - The server exists only while an act turn runs, accepts only that turn's bearer token, and only
   from loopback.
+
+Step 9 gives each turn its own Codex process, so a Look does not rearm or terminate another chat.
+The only installed Look tool is `copy_text`; the rest remain model definitions. The app-server
+preflight mirrors the spike: verify ChatGPT sign-in, configuration and provider before sending
+the image, and fail closed if the personal MCP list cannot be read or safely addressed. This does
+not settle the process-level isolation measurement in section 12.
 
 ### 6.3 What Codex cannot do in this route
 
@@ -516,12 +549,15 @@ Lines in files the fork does not own.
 | AI pane's settings view | 1 | 0 | `LookSettingsSection` |
 | `Clipboard/Service/ClipboardTextHelper.swift`, `ClipboardTextWorker.swift`, `ClipboardTextExtractor.swift` | −55 | −4 | Step 3's edits taken back out (D45) |
 | `Scripts/run-tests.sh` | about 2 | 0 | `LookTests` stays; `LookRecognitionTests` goes |
+| `AI/Service/CodexAppServerClient.swift` | 23 | 5 | Step 9: strict opt-in launch overrides and interruption before teardown |
+| `AI/Service/CodexTurnRunner.swift` | 2 | 4 reduced to 1 | Step 9: verify the new thread before input; queue its interrupt |
 | `Resources/Localizable.xcstrings` | about 1,600 | 0 | About 30 strings in eight languages |
 | `Tinycast/Info.plist`, `Tinycast/Resources/InfoPlist.xcstrings` | 0 | existing usage text | Update `NSAppleEventsUsageDescription` when Safari tab reads are built (section 16); no entitlement change |
 
-About 35 lines in nine upstream files outside strings, fewer than before. Whether the AI service
-files (`CodexTurnRunner`, `CodexAppServerClient`) need an edit to accept Look's server, or the
-existing `AIToolServerSession` is enough, is read in step 5 and added here.
+The original estimate was about 35 lines in nine upstream files outside strings, before the AI
+service edits. Existing `AIToolServerSession` sufficed for the MCP server itself. Step 9 added the
+AI rows for the endpoint and cancellation checks, plus two harness entries (23 lines added and
+one changed in the test runner). No launcher seam changed in step 9.
 
 ## 15. Risks
 

@@ -37,6 +37,8 @@ final class CodexAppServerClient {
     var launchSettings: () -> InstalledAILaunch = { InstalledAILaunch() }
 
     private let codexHome: URL?
+    private let requireBareMCPNames: Bool
+    private let configurationOverrides: [String]
     let workspace: URL
     /// The command the last launch ran, kept after it stops so Settings can still name it.
     private(set) var executable: URL?
@@ -54,9 +56,14 @@ final class CodexAppServerClient {
     /// Bumped by `stop`, so a launch still reading the list does not start a process after it.
     private var generation = 0
 
-    init(codexHome: URL? = nil, workspace: URL) {
+    init(
+        codexHome: URL? = nil, workspace: URL, requireBareMCPNames: Bool = false,
+        configurationOverrides: [String] = []
+    ) {
         self.codexHome = codexHome
         self.workspace = workspace
+        self.requireBareMCPNames = requireBareMCPNames
+        self.configurationOverrides = configurationOverrides
     }
 
     /// Process-scoped, never written to the reader's config; `plugins=false` drops plugin servers.
@@ -81,12 +88,13 @@ final class CodexAppServerClient {
     /// The reader's own servers, read under the app-server's flags; `nil` when that fails.
     nonisolated static func foreignServerNames(
         executable: URL, workspace: URL, codexHome: URL?,
-        inherited: [String: String] = ProcessInfo.processInfo.environment
+        inherited: [String: String] = ProcessInfo.processInfo.environment,
+        configurationOverrides: [String] = []
     ) async -> [String]? {
         var environment = ExecutableLocator.environment(running: executable, inherited: inherited)
         if let codexHome { environment["CODEX_HOME"] = codexHome.path }
         let result = await InstalledAIProbe.run(
-            executable: executable, arguments: configurationFlags + ["mcp", "list", "--json"],
+            executable: executable, arguments: configurationFlags + configurationOverrides + ["mcp", "list", "--json"],
             workspace: workspace, environment: environment)
         guard result.status == 0 else { return nil }
         return CodexMCPLaunch.foreignNames(listing: result.output)
@@ -175,7 +183,8 @@ final class CodexAppServerClient {
         guard
             let foreign = await Self.foreignServerNames(
                 executable: executable, workspace: workspace, codexHome: codexHome,
-                inherited: inherited)
+                inherited: inherited, configurationOverrides: configurationOverrides),
+            !requireBareMCPNames || foreign.allSatisfy(\.isBareTOMLKey)
         else {
             throw ClientError.launchFailed(
                 String(
@@ -209,7 +218,7 @@ final class CodexAppServerClient {
         let stderr = Pipe()
         process.executableURL = executable
         process.arguments =
-            Self.configurationFlags
+            Self.configurationFlags + configurationOverrides
             + CodexMCPLaunch.arguments(servers: toolServers, disabling: foreign)
             + ["app-server"]
         process.currentDirectoryURL = workspace
@@ -313,8 +322,16 @@ final class CodexAppServerClient {
         elicitations.removeAll { $0.threadID == threadID }
     }
 
+    func interrupt(threadID: String, turnID: String) {
+        let id = nextID
+        nextID += 1
+        _ = try? send(CodexAppServerProtocol.request(
+            id: id, method: "turn/interrupt", params: ["threadId": threadID, "turnId": turnID]))
+    }
+
     func stop() {
         generation += 1
+        pendingLaunch?.task.cancel()
         stop(error: ClientError.processExited(String(localized: "Codex stopped.")))
     }
 
@@ -467,6 +484,12 @@ final class CodexAppServerClient {
         input = nil
         outputBuffer.removeAll(keepingCapacity: false)
         stderrBuffer.removeAll(keepingCapacity: false)
+    }
+}
+
+extension String {
+    fileprivate var isBareTOMLKey: Bool {
+        !isEmpty && allSatisfy { $0 == "-" || $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }
 }
 

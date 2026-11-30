@@ -23,6 +23,7 @@ final class CodexTurnRunner {
 
     var connect: (@MainActor ([AIToolServer]) async throws -> [ChatGPTSubscription.Model])?
     var onTurnEnded: (@MainActor () -> Void)?
+    var validateNewThread: (@MainActor ([String: JSONValue]) throws -> Void)?
 
     private struct Conversation {
         let id: UUID
@@ -367,6 +368,7 @@ final class CodexTurnRunner {
                     String(localized: "Codex returned no generation thread."))
             }
             guard turns[key] === turn, !Task.isCancelled else { return }
+            try validateNewThread?(threadResponse)
             turn.threadID = threadID
 
             let items = historyItems(from: request.messages[..<promptIndex])
@@ -451,10 +453,7 @@ final class CodexTurnRunner {
     }
 
     private func interrupt(threadID: String, turnID: String) {
-        Task { [weak self] in
-            _ = try? await self?.client.request(
-                method: "turn/interrupt", params: ["threadId": threadID, "turnId": turnID])
-        }
+        client.interrupt(threadID: threadID, turnID: turnID)
     }
 
     /// Finishing ends a stream the server abandoned; the last live turn ending re-arms idle shutdown.

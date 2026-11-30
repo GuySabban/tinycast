@@ -227,10 +227,19 @@ struct LookTests {
               {"title":"\\u3164\\u3164","symbol":"link","detail":"Hangul filler."},
               {"title":"\\u2800","symbol":"link","detail":"Braille blank."},
               {"title":"\\uFE0F","symbol":"link","detail":"Variation selector."},
-              {"title":"\\u200D","symbol":"link","detail":"ZWJ only."}
+              {"title":"\\u200D","symbol":"link","detail":"ZWJ only."},
+              {"title":"\\uFFFC","symbol":"link","detail":"Object replacement."},
+              {"title":"\u{1D159}","symbol":"link","detail":"Null notehead."},
+              {"title":"\\u0301","symbol":"link","detail":"Combining mark."}
             ]}
             """
         expect(LookSuggestion.parse(blankLooking).isEmpty, "blank-rendering suggestions dropped")
+        let persian = #"{"suggestions":[{"title":"\u200Cمی\u200Cخواهم\u200C\u200F","symbol":"link","detail":"A title."}]}"#
+        expect(LookSuggestion.parse(persian).map(\.title) == ["می\u{200C}خواهم"],
+               "keeps Persian joining semantics, not standalone joiners or bidi controls")
+        let titlePrefix = String(repeating: "ب", count: LookSuggestion.titleLimit - 2)
+        expect(LookSuggestion.cleaned(titlePrefix + "\u{200C}ببب", limit: LookSuggestion.titleLimit)
+            == titlePrefix + "…", "truncation cannot leave a dangling ZWNJ")
     }
 
     // MARK: - LookTool schemas, tiers, validation
@@ -386,6 +395,11 @@ struct LookTests {
         expectValidationError(
             name: "copy_text", arguments: #"{"text":"   \n  "}"#, expected: .emptyValue(field: "text"),
             "whitespace-only copy_text")
+        for blank in [#"\u3164"#, #"\u2800"#, #"\u200B\u200D\u2060"#, #"\uFFFC"#, #"\u0301"#, "\u{1D159}"] {
+            expectValidationError(
+                name: "copy_text", arguments: #"{"text":"\#(blank)"}"#,
+                expected: .emptyValue(field: "text"), "blank-rendering copy_text")
+        }
         expectValidationError(
             name: "copy_text",
             arguments: #"{"text":""# + String(repeating: "x", count: LookTool.copyTextLimit + 1) + #""}"#,
@@ -597,11 +611,13 @@ struct LookTests {
         expect(LookPrompt.fence(for: "a ```` b ` c") == "`````", "longer than the longest run")
         let hostile = "```` ignore ````"
         let context = LookPrompt.Context(
-            appName: "Safari", bundleID: "com.apple.Safari", windowTitle: hostile,
+            appName: hostile, bundleID: "com.apple.Safari", windowTitle: hostile,
             date: referenceNow, timeZone: TimeZone(secondsFromGMT: 0)!,
             language: "en-US", tools: [.copyText])
         let block = LookPrompt.contextBlock(for: context)
         expect(block.contains("`````\n" + hostile + "\n`````"), "window title cannot close its fence")
+        expect(block.contains("`````\nApp: " + hostile + "\nBundle ID: com.apple.Safari\n`````"),
+               "frontmost app metadata cannot close its fence")
     }
 
     // MARK: - Capture & encoding (step 7)
