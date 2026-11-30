@@ -1055,6 +1055,7 @@ run StagedImageClipboardTests Tinycast/Features/Clipboard/Model/ClipboardStore.s
                              Tinycast/Platform/Images/ImageDerivative.swift \
                              Tinycast/Platform/NotificationToken.swift Tinycast/Platform/PasteboardFiles.swift
 run LookTests              Tinycast/Features/Look/Model/*.swift \
+                           Tinycast/Features/Calendar/Model/EventDraft.swift \
                            Tinycast/Features/AI/Model/AITool.swift Tinycast/Features/AI/Model/JSONValue.swift
 run LookCodexEndpointTests Tinycast/Features/Look/Model/LookCodexEndpoint.swift \
                            Tinycast/Features/AI/Model/JSONValue.swift
@@ -1064,6 +1065,7 @@ run LookCaptureTests       Tinycast/Features/Look/Model/*.swift \
                            Tinycast/Features/AI/Model/AIRequest.swift Tinycast/Features/AI/Model/AITool.swift \
                            Tinycast/Features/AI/Model/JSONValue.swift
 run LookToolServerTests    Tinycast/Features/Look/Model/LookTool.swift Tinycast/Features/Look/Model/LookActionURL.swift \
+                           Tinycast/Features/Look/Model/LookState.swift Tinycast/Features/Look/Model/LookSuggestion.swift \
                            Tinycast/Features/Look/Service/LookToolServer.swift \
                            Tinycast/Features/AI/Model/AITool.swift Tinycast/Features/AI/Model/AIToolServer.swift \
                            Tinycast/Features/AI/Model/JSONValue.swift
@@ -1084,6 +1086,7 @@ run LookTurnsTests         Tinycast/Features/Look/Model/*.swift \
                            Tinycast/Platform/AppPaths.swift Tinycast/Platform/NotificationToken.swift \
                            Tinycast/Platform/ExecutableLocator.swift Tinycast/Platform/ProcessExit.swift
 run LookCoordinatorTests   Tinycast/Features/Look/Model/*.swift \
+                           Tinycast/Features/Calendar/Model/EventDraft.swift \
                            Tinycast/Features/Look/Service/*.swift \
                            Tinycast/Features/Look/Settings/LookSettingsStore.swift \
                            Tinycast/Features/Look/UI/LookCoordinator.swift \

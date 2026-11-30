@@ -26,18 +26,30 @@ struct EventEditorView: View {
                     .formFieldChrome(focused: focusedField == .title)
                 }
                 FormRow("Start") {
-                    choice(
-                        String(localized: "Start"), field: .start,
-                        selection: $editor.draft.startOffsetMinutes,
-                        values: EventDraft.startOffsets,
-                        label: { EventDraft.label(startOffset: $0, locale: .current) })
+                    startChoice
                 }
                 FormRow("Duration") {
                     choice(
                         String(localized: "Duration"), field: .duration,
                         selection: $editor.draft.durationMinutes,
-                        values: EventDraft.durations,
+                        values: EventDraft.durationOptions(including: editor.draft.durationMinutes),
                         label: { EventDraft.label(duration: $0, locale: .current) })
+                }
+                if let location = editor.draft.trimmedLocation {
+                    FormRow("Location") {
+                        Text(verbatim: location)
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let notes = editor.draft.trimmedNotes {
+                    FormRow("Notes") {
+                        Text(verbatim: notes)
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .lineLimit(4)
+                            .truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 FormRow {
                     Text("The event will be added to your default calendar.")
@@ -82,13 +94,39 @@ struct EventEditorView: View {
             })
     }
 
+    @ViewBuilder
+    private var startChoice: some View {
+        if let fixed = editor.draft.fixedStart {
+            let fixedLabel = EventDraft.label(fixedStart: fixed, locale: .current)
+            let frame = menuFrames[.start] ?? .zero
+            choiceField(String(localized: "Start"), field: .start, valueLabel: fixedLabel) {
+                let items =
+                    [PopoverMenuItem(title: fixedLabel, icon: .blank) { editor.draft.fixedStart = fixed }]
+                    + EventDraft.startOffsets.map { offset in
+                        PopoverMenuItem(
+                            title: EventDraft.label(startOffset: offset, locale: .current), icon: .blank
+                        ) {
+                            editor.draft.fixedStart = nil
+                            editor.draft.startOffsetMinutes = offset
+                        }
+                    }
+                openInputMenu(PopoverMenuContent(items: items), .belowControl(frame), 0)
+            }
+        } else {
+            choice(
+                String(localized: "Start"), field: .start,
+                selection: $editor.draft.startOffsetMinutes,
+                values: EventDraft.startOffsets,
+                label: { EventDraft.label(startOffset: $0, locale: .current) })
+        }
+    }
+
     private func choice(
         _ title: String, field: EventEditorSession.Field, selection: Binding<Int>,
         values: [Int], label: @escaping (Int) -> String
     ) -> some View {
         let frame = menuFrames[field] ?? .zero
-        let isOpen = openMenuCorner == .belowControl(frame)
-        let open = {
+        return choiceField(title, field: field, valueLabel: label(selection.wrappedValue)) {
             let items = values.map { value in
                 PopoverMenuItem(title: label(value), icon: .blank) { selection.wrappedValue = value }
             }
@@ -96,8 +134,16 @@ struct EventEditorView: View {
                 PopoverMenuContent(items: items), .belowControl(frame),
                 values.firstIndex(of: selection.wrappedValue) ?? 0)
         }
+    }
+
+    private func choiceField(
+        _ title: String, field: EventEditorSession.Field, valueLabel: String,
+        open: @escaping () -> Void
+    ) -> some View {
+        let frame = menuFrames[field] ?? .zero
+        let isOpen = openMenuCorner == .belowControl(frame)
         return HStack {
-            Text(label(selection.wrappedValue))
+            Text(valueLabel)
             Spacer()
             Image(systemName: "chevron.down")
                 .font(metrics.typography.disclosure)
@@ -124,7 +170,7 @@ struct EventEditorView: View {
         .formFieldChrome(focused: focusedField == field)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(label(selection.wrappedValue))
+        .accessibilityValue(valueLabel)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open() }
     }

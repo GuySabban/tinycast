@@ -102,6 +102,14 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    static let tierATools: [LookTool] = [
+        .copyText,
+        .calendarDraftEvent,
+        .mailDraft,
+        .openURL,
+        .mapsDirections,
+    ]
+
     static let copyTextLimit = 10_000
     static let titleLimit = 200
     static let locationLimit = 300
@@ -374,7 +382,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
     ) throws(ValidationError) -> String? {
         guard let raw = fields[field], raw != .null else { return nil }
         let text = try checkSingleLine(field, value: raw, max: max)
-        if text.isEmpty {
+        if !text.unicodeScalars.contains(where: LookTextVisibility.isVisibleBase) {
             if allowEmpty { return nil }
             throw .emptyValue(field: field)
         }
@@ -385,7 +393,9 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         _ field: String, value: JSONValue, max: Int
     ) throws(ValidationError) -> String {
         let trimmed = try checkSingleLine(field, value: value, max: max)
-        guard !trimmed.isEmpty else { throw .emptyValue(field: field) }
+        guard trimmed.unicodeScalars.contains(where: LookTextVisibility.isVisibleBase) else {
+            throw .emptyValue(field: field)
+        }
         return trimmed
     }
 
@@ -412,7 +422,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
     ) throws(ValidationError) -> String? {
         guard let raw = fields[field], raw != .null else { return nil }
         let text = try checkMultiline(field, value: raw, max: max)
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !text.unicodeScalars.contains(where: LookTextVisibility.isVisibleBase) {
             if allowEmpty { return nil }
             throw .emptyValue(field: field)
         }
@@ -423,7 +433,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         _ field: String, value: JSONValue, max: Int
     ) throws(ValidationError) -> String {
         let text = try checkMultiline(field, value: value, max: max)
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard text.unicodeScalars.contains(where: LookTextVisibility.isVisibleBase) else {
             throw .emptyValue(field: field)
         }
         return text

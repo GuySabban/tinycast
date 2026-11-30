@@ -7,12 +7,31 @@ import Synchronization
 final class LookToolServer {
     private enum Failure: Error { case tokenGenerationFailed }
 
-    struct CopyReceipt: Equatable, Sendable {
-        let text: String
-        let copied: Bool
+    struct Handlers {
+        var copyText: @MainActor (String) -> Bool
+        var canDraftCalendarEvent: @MainActor () -> Bool
+        var openMailDraft: @MainActor (URL) -> Bool
+        var confirmOpenURL: @MainActor (URL) async -> Bool
+        var openURL: @MainActor (URL) -> Bool
+        var openMapsDirections: @MainActor (URL) -> Bool
+
+        init(
+            copyText: @escaping @MainActor (String) -> Bool,
+            canDraftCalendarEvent: @escaping @MainActor () -> Bool = { false },
+            openMailDraft: @escaping @MainActor (URL) -> Bool = { _ in false },
+            confirmOpenURL: @escaping @MainActor (URL) async -> Bool = { _ in false },
+            openURL: @escaping @MainActor (URL) -> Bool = { _ in false },
+            openMapsDirections: @escaping @MainActor (URL) -> Bool = { _ in false }
+        ) {
+            self.copyText = copyText
+            self.canDraftCalendarEvent = canDraftCalendarEvent
+            self.openMailDraft = openMailDraft
+            self.confirmOpenURL = confirmOpenURL
+            self.openURL = openURL
+            self.openMapsDirections = openMapsDirections
+        }
     }
 
-    private static let tool = LookTool.copyText
     private static let versions = ["2025-11-25", "2025-06-18", "2025-03-26"]
     private static let maxConnections = 8
     private static let headerTimeout: Duration = .milliseconds(250)
@@ -22,19 +41,28 @@ final class LookToolServer {
     private static let handle = "look"
 
     private let deadline: ContinuousClock.Instant
-    private let copy: (String) -> Bool
+    private let allowedTools: [LookTool]
+    private let allowedToolSet: Set<LookTool>
+    private let handlers: Handlers
     private var task: Task<Void, Never>?
     private var ready: CheckedContinuation<UInt16, any Error>?
     private var stopped = false
     private var armed = false
+    private var isConfirming = false
     private var calls = 0
     private var connections = 0
     private let cancelled = Mutex(false)
-    private(set) var copyReceipts: [CopyReceipt] = []
+    private(set) var receipts: [LookToolReceipt] = []
 
-    init(deadline: ContinuousClock.Instant, copy: @escaping (String) -> Bool) {
+    init(
+        deadline: ContinuousClock.Instant,
+        allowedTools: [LookTool] = LookTool.tierATools,
+        handlers: Handlers
+    ) {
         self.deadline = deadline
-        self.copy = copy
+        self.allowedTools = allowedTools
+        allowedToolSet = Set(allowedTools)
+        self.handlers = handlers
     }
 
     isolated deinit { task?.cancel() }
@@ -96,8 +124,11 @@ final class LookToolServer {
     nonisolated func cancelDispatch() { cancelled.withLock { $0 = true } }
 
     func consents(to call: AIToolServerCall) -> Bool {
-        armed && isActive && !cancelled.withLock { $0 } && calls < LookTool.Bounds.standard.maxCalls
-            && call.handle == Self.handle && call.tool == Self.tool.rawValue
+        guard armed, isActive, !cancelled.withLock({ $0 }), calls < LookTool.Bounds.standard.maxCalls,
+            call.handle == Self.handle,
+            let tool = LookTool(rawValue: call.tool), allowedToolSet.contains(tool)
+        else { return false }
+        return true
     }
 
     private var isActive: Bool { !stopped && !Task.isCancelled && ContinuousClock.now < deadline }
@@ -189,11 +220,15 @@ final class LookToolServer {
             }
             defer { group.cancelAll() }
             try await Task.sleep(for: .milliseconds(10))
-            let canRespond = {
+            let canStart = {
                 ContinuousClock.now < expires && connection.state == .ready && !peerClosed.withLock { $0 }
             }
-            guard isActive, canRespond() else { return }
-            let result = try respond(body, canDispatch: canRespond)
+            let isPeerAlive = {
+                ContinuousClock.now < self.deadline && connection.state == .ready && !peerClosed.withLock { $0 }
+            }
+            guard isActive, canStart() else { return }
+            let result = try await respond(body, canStart: canStart, isPeerAlive: isPeerAlive)
+            guard isActive, isPeerAlive() else { return }
             try await Self.send(connection, status: result == nil ? "202 Accepted" : "200 OK", body: result)
         }
     }
@@ -224,7 +259,9 @@ final class LookToolServer {
         return zip(candidate.utf8, secret.utf8).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
-    private func respond(_ body: Data, canDispatch: () -> Bool) throws -> Data? {
+    private func respond(
+        _ body: Data, canStart: () -> Bool, isPeerAlive: () -> Bool
+    ) async throws -> Data? {
         guard let request = JSONValue(data: body)?.objectValue,
             request["jsonrpc"] == .string("2.0"), let method = request["method"]?.stringValue
         else { throw HTTPFailure(status: "400 Bad Request") }
@@ -242,41 +279,119 @@ final class LookToolServer {
             ])
         case "ping": response["result"] = .object([:])
         case "tools/list":
-            response["result"] = .object(["tools": .array([.object([
-                "name": .string(Self.tool.rawValue), "description": .string(Self.tool.description),
-                "inputSchema": Self.tool.inputSchema,
-                "annotations": .object(["readOnlyHint": .bool(false), "openWorldHint": .bool(false)]),
-            ])])])
-        case "tools/call": response["result"] = call(params, canDispatch: canDispatch)
+            response["result"] = .object(["tools": .array(allowedTools.map { tool in
+                .object([
+                    "name": .string(tool.rawValue),
+                    "description": .string(tool.description),
+                    "inputSchema": tool.inputSchema,
+                    "annotations": .object([
+                        "readOnlyHint": .bool(false),
+                        "openWorldHint": .bool(tool == .openURL || tool == .mapsDirections),
+                    ]),
+                ])
+            })])
+        case "tools/call": response["result"] = await call(params, canStart: canStart, isPeerAlive: isPeerAlive)
         default:
             response["error"] = .object(["code": .number(-32601), "message": .string("Unknown method.")])
         }
         return try JSONSerialization.data(withJSONObject: response.mapValues(\.jsonObject))
     }
 
-    private func call(_ params: [String: JSONValue], canDispatch: () -> Bool) -> JSONValue {
+    private func call(
+        _ params: [String: JSONValue], canStart: () -> Bool, isPeerAlive: () -> Bool
+    ) async -> JSONValue {
         guard armed else { return result("The Look turn has not started.", error: true) }
         guard calls < LookTool.Bounds.standard.maxCalls else { return result("Tool call limit reached.", error: true) }
         calls += 1
-        guard params["name"]?.stringValue == Self.tool.rawValue else {
+        guard let name = params["name"]?.stringValue,
+            let tool = LookTool(rawValue: name), allowedToolSet.contains(tool)
+        else {
             return result("Tool unavailable.", error: true)
         }
+        let invocation: LookTool.Invocation
         do {
-            let invocation = try Self.tool.validate(arguments: params["arguments"] ?? .null, now: Date())
-            guard case .copyText(let text) = invocation, let copied = performCopy(text, canDispatch: canDispatch) else {
-                return result("The Look turn has ended.", error: true)
-            }
-            copyReceipts.append(CopyReceipt(text: text, copied: copied))
-            return copied ? result("Copied text to the clipboard.") : result("Copy failed.", error: true)
+            invocation = try tool.validate(arguments: params["arguments"] ?? .null, now: Date())
         } catch {
             return result(error.modelMessage, error: true)
         }
+
+        switch invocation {
+        case .copyText(let text):
+            guard let copied = performSync(canDispatch: canStart, { handlers.copyText(text) }) else {
+                return result("The Look turn has ended.", error: true)
+            }
+            record(.copyText(text: text), outcome: copied ? .succeeded : .failed)
+            return copied ? result("Copied text to the clipboard.") : result("Copy failed.", error: true)
+
+        case .calendarDraftEvent(let title, let start, let durationMinutes, let location, let notes):
+            guard let available = performSync(canDispatch: canStart, { handlers.canDraftCalendarEvent() }) else {
+                return result("The Look turn has ended.", error: true)
+            }
+            record(
+                .calendarDraftEvent(
+                    title: title, start: start, durationMinutes: durationMinutes,
+                    location: location, notes: notes),
+                outcome: available ? .succeeded : .failed)
+            return available
+                ? result("Prepared the event editor draft.")
+                : result("Calendar is turned off or access is not granted in Settings.", error: true)
+
+        case .mailDraft(let to, let subject, _, let url):
+            guard let opened = performSync(canDispatch: canStart, { handlers.openMailDraft(url) }) else {
+                return result("The Look turn has ended.", error: true)
+            }
+            record(.mailDraft(to: to, subject: subject, url: url), outcome: opened ? .succeeded : .failed)
+            return opened
+                ? result("Opened an email draft in the default mail app.")
+                : result("Couldn't open the mail app.", error: true)
+
+        case .mapsDirections(let destination, let url):
+            guard let opened = performSync(canDispatch: canStart, { handlers.openMapsDirections(url) }) else {
+                return result("The Look turn has ended.", error: true)
+            }
+            record(.mapsDirections(destination: destination, url: url), outcome: opened ? .succeeded : .failed)
+            return opened
+                ? result("Opened directions in Apple Maps.")
+                : result("Couldn't open Apple Maps.", error: true)
+
+        case .openURL(let url):
+            guard !isConfirming else {
+                return result("Another confirmation is already open.", error: true)
+            }
+            guard !cancelled.withLock({ $0 }), isActive, canStart() else {
+                return result("The Look turn has ended.", error: true)
+            }
+            isConfirming = true
+            defer { isConfirming = false }
+            let approved = await handlers.confirmOpenURL(url)
+            guard !cancelled.withLock({ $0 }), isActive, isPeerAlive() else {
+                return result("The Look turn has ended.", error: true)
+            }
+            guard approved else {
+                record(.openURL(url: url), outcome: .declined)
+                return result("The person declined to open the URL.", error: true)
+            }
+            guard let opened = performSync(canDispatch: isPeerAlive, { handlers.openURL(url) }) else {
+                return result("The Look turn has ended.", error: true)
+            }
+            record(.openURL(url: url), outcome: opened ? .succeeded : .failed)
+            return opened
+                ? result("Opened URL in the default browser.")
+                : result("Couldn't open the URL.", error: true)
+
+        default:
+            return result("Tool unavailable.", error: true)
+        }
     }
 
-    private func performCopy(_ text: String, canDispatch: () -> Bool) -> Bool? {
+    private func record(_ kind: LookToolReceipt.Kind, outcome: LookToolReceipt.Outcome) {
+        receipts.append(LookToolReceipt(id: receipts.count, kind: kind, outcome: outcome))
+    }
+
+    private func performSync(canDispatch: () -> Bool, _ action: () -> Bool) -> Bool? {
         cancelled.withLock { cancelled in
             guard !cancelled, isActive, canDispatch() else { return nil }
-            return copy(text)
+            return action()
         }
     }
 

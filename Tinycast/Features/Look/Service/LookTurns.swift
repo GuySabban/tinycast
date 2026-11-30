@@ -6,12 +6,12 @@ final class LookTurns {
 
     struct ActResult: Sendable {
         let reply: String
-        let copies: [LookToolServer.CopyReceipt]
+        let receipts: [LookToolReceipt]
     }
 
     struct ActFailure: Error {
         let underlying: any Error
-        let copies: [LookToolServer.CopyReceipt]
+        let receipts: [LookToolReceipt]
     }
 
     private let image: AIImage
@@ -19,7 +19,8 @@ final class LookTurns {
     private let model: String
     private let launch: InstalledAILaunch
     private let workspace: URL
-    private let copy: @MainActor (String) -> Bool
+    private let allowedTools: [LookTool]
+    private let handlers: LookToolServer.Handlers
     private let suggestDuration: Duration
     private let actDuration: Duration
     private var didSuggest = false
@@ -28,18 +29,20 @@ final class LookTurns {
     init(
         image: AIImage, context: LookPrompt.Context, model: String, launch: InstalledAILaunch = .init(),
         supportDirectory: URL = AppPaths.applicationSupport(),
-        copy: @escaping @MainActor (String) -> Bool = Paster.copyPlainText,
+        allowedTools: [LookTool] = LookTool.tierATools,
+        handlers: LookToolServer.Handlers = .init(copyText: Paster.copyPlainText),
         suggestDuration: Duration = .seconds(LookTool.Bounds.standard.maxDuration),
         actDuration: Duration = .seconds(LookTool.Bounds.standard.maxDuration)
     ) {
         self.image = image
+        self.allowedTools = allowedTools
         self.context = LookPrompt.Context(
             appName: context.appName, bundleID: context.bundleID, windowTitle: context.windowTitle,
-            date: context.date, timeZone: context.timeZone, language: context.language, tools: [.copyText])
+            date: context.date, timeZone: context.timeZone, language: context.language, tools: allowedTools)
         self.model = model
         self.launch = launch
         workspace = supportDirectory.appending(path: "InstalledAI/Look/Workspace", directoryHint: .isDirectory)
-        self.copy = copy
+        self.handlers = handlers
         self.suggestDuration = min(suggestDuration, .seconds(LookTool.Bounds.standard.maxDuration))
         self.actDuration = min(actDuration, .seconds(LookTool.Bounds.standard.maxDuration))
     }
@@ -60,7 +63,7 @@ final class LookTurns {
         guard !didAct else { throw Failure.alreadyStarted }
         didAct = true
         let deadline = ContinuousClock.now.advanced(by: actDuration)
-        let server = LookToolServer(deadline: deadline, copy: copy)
+        let server = LookToolServer(deadline: deadline, allowedTools: allowedTools, handlers: handlers)
         let request = request(
             LookPrompt.actMessage(context: context, action: action), instructions: LookPrompt.actInstructions)
         do {
@@ -73,10 +76,10 @@ final class LookTurns {
             } onCancel: {
                 server.cancelDispatch()
             }
-            return ActResult(reply: reply, copies: server.copyReceipts)
+            return ActResult(reply: reply, receipts: server.receipts)
         } catch {
-            guard !server.copyReceipts.isEmpty else { throw error }
-            throw ActFailure(underlying: error, copies: server.copyReceipts)
+            guard !server.receipts.isEmpty else { throw error }
+            throw ActFailure(underlying: error, receipts: server.receipts)
         }
     }
 
