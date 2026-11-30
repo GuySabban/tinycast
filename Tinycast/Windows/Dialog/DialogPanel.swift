@@ -55,7 +55,7 @@ final class DialogPanel: NSPanel, AnimatedPanel {
         case kVK_Return where returnBelongsToText(event):
             super.sendEvent(event)
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            onKey(.confirm)
+            if !event.isARepeat { onKey(.confirm) }
         case kVK_Tab where handlesTabKey && !hasMarkedText:
             onKey(event.modifierFlags.contains(.shift) ? .backtab : .tab)
         case kVK_LeftArrow where handlesArrowKeys,
