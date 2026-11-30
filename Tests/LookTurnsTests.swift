@@ -30,7 +30,8 @@ struct LookTurnsTests {
             LookTurns(
                 image: image, context: context, model: "test-model",
                 launch: .init(commandPath: executable.path, environment: ["LOOK_MODE": mode, "LOOK_AUDIT": audit.path]),
-                supportDirectory: directory, copy: { clipboard.append($0); return true }, actDuration: duration)
+                supportDirectory: directory, copy: { clipboard.append($0); return true },
+                suggestDuration: duration, actDuration: duration)
         }
 
         let look = turns("normal")
@@ -77,11 +78,11 @@ struct LookTurnsTests {
                        "Cancellation returns all completed copies")
         }
         let afterCancellation = clipboard.count
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(for: .milliseconds(450))
         try expect(clipboard.count == afterCancellation, "Cancellation does not allow later copies")
 
         do {
-            _ = try await turns("copy-loop", duration: .seconds(1)).act(.custom("Copy test"))
+            _ = try await turns("copy-loop", duration: .seconds(2)).act(.custom("Copy test"))
             throw Failure(message: "Timed-out turn returned a result")
         } catch let failure as LookTurns.ActFailure {
             guard case LookTurns.Failure.timedOut = failure.underlying else { throw failure }
@@ -90,8 +91,20 @@ struct LookTurnsTests {
                        "Timeout returns all completed copies")
         }
         let afterTimeout = clipboard.count
-        try await Task.sleep(for: .milliseconds(150))
+        try await Task.sleep(for: .milliseconds(450))
         try expect(clipboard.count == afterTimeout, "Timeout does not allow later copies")
+        let uploadsBeforeSuggestTimeout = try auditLines(audit).count
+        let hangingSuggest = Task { try await turns("hold-suggest", duration: .seconds(2)).suggest() }
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(5))
+            hangingSuggest.cancel()
+        }
+        defer { watchdog.cancel() }
+        do {
+            _ = try await hangingSuggest.value
+            throw Failure(message: "Unfinished suggest turn returned suggestions")
+        } catch LookTurns.Failure.timedOut { }
+        try expect(try auditLines(audit).count == uploadsBeforeSuggestTimeout + 1, "Suggest timed out in the turn")
         print("LookTurnsTests passed")
     }
 
@@ -171,7 +184,7 @@ struct LookTurnsTests {
                 except OSError:
                     return
                 index += 1
-                time.sleep(0.1)
+                time.sleep(0.35)
 
         while True:
             line = sys.stdin.readline()
@@ -209,6 +222,9 @@ struct LookTurnsTests {
                 turn = {'id':'test-turn'}
                 send({'id':call['id'], 'result':{'turn':turn}})
                 note('turn/started', turn=turn)
+                if mode == 'hold-suggest':
+                    assert not act
+                    continue
                 if mode == 'copy-loop':
                     assert act
                     threading.Thread(target=copy_loop, daemon=True).start()

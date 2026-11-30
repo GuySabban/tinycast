@@ -20,6 +20,7 @@ final class LookTurns {
     private let launch: InstalledAILaunch
     private let workspace: URL
     private let copy: @MainActor (String) -> Bool
+    private let suggestDuration: Duration
     private let actDuration: Duration
     private var didSuggest = false
     private var didAct = false
@@ -28,6 +29,7 @@ final class LookTurns {
         image: AIImage, context: LookPrompt.Context, model: String, launch: InstalledAILaunch = .init(),
         supportDirectory: URL = AppPaths.applicationSupport(),
         copy: @escaping @MainActor (String) -> Bool = Paster.copyPlainText,
+        suggestDuration: Duration = .seconds(LookTool.Bounds.standard.maxDuration),
         actDuration: Duration = .seconds(LookTool.Bounds.standard.maxDuration)
     ) {
         self.image = image
@@ -38,6 +40,7 @@ final class LookTurns {
         self.launch = launch
         workspace = supportDirectory.appending(path: "InstalledAI/Look/Workspace", directoryHint: .isDirectory)
         self.copy = copy
+        self.suggestDuration = min(suggestDuration, .seconds(LookTool.Bounds.standard.maxDuration))
         self.actDuration = min(actDuration, .seconds(LookTool.Bounds.standard.maxDuration))
     }
 
@@ -46,7 +49,10 @@ final class LookTurns {
         guard !didSuggest, !didAct else { throw Failure.alreadyStarted }
         didSuggest = true
         let request = request(LookPrompt.suggestMessage(context: context), instructions: LookPrompt.suggestInstructions)
-        return LookSuggestion.parse(try await generate(request, server: nil, offered: nil))
+        let reply = try await replyBeforeDeadline(.now.advanced(by: suggestDuration)) {
+            try await self.generate(request, server: nil, offered: nil)
+        }
+        return LookSuggestion.parse(reply)
     }
 
     func act(_ action: LookPrompt.ChosenAction) async throws -> ActResult {
@@ -59,7 +65,11 @@ final class LookTurns {
             LookPrompt.actMessage(context: context, action: action), instructions: LookPrompt.actInstructions)
         do {
             let reply = try await withTaskCancellationHandler {
-                try await actReply(request, server: server, deadline: deadline)
+                try await replyBeforeDeadline(deadline) {
+                    defer { server.stop() }
+                    let offered = try await server.start()
+                    return try await self.generate(request, server: server, offered: offered)
+                }
             } onCancel: {
                 server.cancelDispatch()
             }
@@ -70,22 +80,16 @@ final class LookTurns {
         }
     }
 
-    private func actReply(
-        _ request: AIRequest, server: LookToolServer, deadline: ContinuousClock.Instant
+    private func replyBeforeDeadline(
+        _ deadline: ContinuousClock.Instant, operation: @escaping @MainActor @Sendable () async throws -> String
     ) async throws -> String {
         try await withThrowingTaskGroup(of: String.self) { group in
-            group.addTask {
-                let offered = try await server.start()
-                return try await self.generate(request, server: server, offered: offered)
-            }
+            group.addTask { try await operation() }
             group.addTask {
                 try await ContinuousClock().sleep(until: deadline)
                 throw Failure.timedOut
             }
-            defer {
-                server.stop()
-                group.cancelAll()
-            }
+            defer { group.cancelAll() }
             guard let reply = try await group.next() else { throw Failure.incompleteReply }
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else { throw Failure.timedOut }
