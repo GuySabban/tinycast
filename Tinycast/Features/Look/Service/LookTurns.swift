@@ -102,8 +102,12 @@ final class LookTurns {
         }
         client.onNotification = { [weak runner] method, params in runner?.handle(method: method, params: params) }
         client.onExit = { [weak runner] _ in runner?.reset() }
+        var endpointRefused = false
         runner.validateNewThread = { response in
-            guard LookCodexEndpoint.isOpenAIThread(response) else { throw Failure.unverifiedEndpoint }
+            guard LookCodexEndpoint.isOpenAIThread(response) else {
+                endpointRefused = true
+                throw Failure.unverifiedEndpoint
+            }
             server?.arm()
         }
         let session = offered.map { descriptor in
@@ -134,6 +138,7 @@ final class LookTurns {
                 throw Failure.incompleteReply
             } catch {
                 try Task.checkCancellation()
+                if endpointRefused { throw Failure.unverifiedEndpoint }
                 throw error
             }
         } onCancel: {

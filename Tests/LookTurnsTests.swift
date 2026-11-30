@@ -46,11 +46,15 @@ struct LookTurnsTests {
         let successfulTurns = try auditLines(audit)
         try expect(successfulTurns.count == 2 && Set(successfulTurns).count == 2, "Different processes for suggest and act")
 
-        for unsafe in ["endpoint", "account", "provider", "mcp-list", "mcp-name"] {
+        for unsafe in ["endpoint", "account", "mcp-list", "mcp-name"] {
             var refused = false
             do { _ = try await turns(unsafe).suggest() } catch { refused = true }
             try expect(refused, "Refuses \(unsafe)")
         }
+        do {
+            _ = try await turns("provider").suggest()
+            throw Failure(message: "A non-OpenAI thread produced suggestions")
+        } catch LookTurns.Failure.unverifiedEndpoint { }
         let afterUnsafe = try auditLines(audit)
         try expect(afterUnsafe == successfulTurns, "Never sends an image after failed endpoint or MCP guards")
 
