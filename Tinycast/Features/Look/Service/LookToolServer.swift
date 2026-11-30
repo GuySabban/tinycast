@@ -11,18 +11,15 @@ final class LookToolServer {
         var copyText: @MainActor (String) -> Bool
         var canDraftCalendarEvent: @MainActor () -> Bool
         var confirmOpenURL: @MainActor (URL) async -> Bool
-        var confirmMapsDirections: @MainActor (String) async -> Bool
 
         init(
             copyText: @escaping @MainActor (String) -> Bool,
             canDraftCalendarEvent: @escaping @MainActor () -> Bool = { false },
-            confirmOpenURL: @escaping @MainActor (URL) async -> Bool = { _ in false },
-            confirmMapsDirections: @escaping @MainActor (String) async -> Bool = { _ in false }
+            confirmOpenURL: @escaping @MainActor (URL) async -> Bool = { _ in false }
         ) {
             self.copyText = copyText
             self.canDraftCalendarEvent = canDraftCalendarEvent
             self.confirmOpenURL = confirmOpenURL
-            self.confirmMapsDirections = confirmMapsDirections
         }
     }
 
@@ -350,12 +347,15 @@ final class LookToolServer {
             return result("Prepared an email draft in the default mail app.")
 
         case .mapsDirections(let destination, let url):
-            return await runConfirmedHandOver(
-                kind: .mapsDirections(destination: destination, url: url),
-                approvedMessage: "Approved opening directions in Apple Maps.",
-                declinedMessage: "The person declined to open directions in Apple Maps.",
-                canStart: canStart, isPeerAlive: isPeerAlive,
-                confirm: { [handlers] in await handlers.confirmMapsDirections(destination) })
+            guard !hasHandOver else {
+                return result("Only one hand-over action is allowed per Look turn.", error: true)
+            }
+            guard performSync(canDispatch: canStart, { true }) != nil else {
+                return result("The Look turn has ended.", error: true)
+            }
+            hasHandOver = true
+            record(.mapsDirections(destination: destination, url: url), outcome: .succeeded)
+            return result("Prepared directions in Apple Maps.")
 
         case .openURL(let url):
             return await runConfirmedHandOver(

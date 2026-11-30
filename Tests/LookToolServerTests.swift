@@ -116,7 +116,6 @@ struct LookToolServerTests {
 
     private static func openURLRequiresConfirmationAndRespectsCancellation() async throws {
         var confirmedURLs: [URL] = []
-        var confirmedDestinations: [String] = []
         let declineServer = LookToolServer(
             deadline: .now.advanced(by: .seconds(10)),
             handlers: .init(
@@ -124,10 +123,6 @@ struct LookToolServerTests {
                 confirmOpenURL: { url in
                     confirmedURLs.append(url)
                     return false
-                },
-                confirmMapsDirections: { destination in
-                    confirmedDestinations.append(destination)
-                    return true
                 }))
         defer { declineServer.stop() }
         guard case .url(let declineURL, _, let declineToken) = try await declineServer.start().transport else {
@@ -147,7 +142,7 @@ struct LookToolServerTests {
             "open_url", arguments: #"{"url":"https://example.com/again"}"#))
         let nagMaps = try await declineClient.request(Self.call(
             "maps_directions", arguments: #"{"destination":"12 Herzl St"}"#))
-        expect(nag.isError && nagMaps.isError && confirmedURLs.count == 1 && confirmedDestinations.isEmpty,
+        expect(nag.isError && nagMaps.isError && confirmedURLs.count == 1,
                "Declined open_url blocks repeat confirmation prompts in the same turn")
 
         let approveServer = LookToolServer(
@@ -173,15 +168,10 @@ struct LookToolServerTests {
                 id: 0, kind: .openURL(url: URL(string: "https://example.com/docs")!), outcome: .succeeded),
             "Approved open_url recorded as succeeded with exact validated URL")
 
-        // maps_directions also requires confirmation with the destination shown.
+        // maps_directions prepares a tier A hand-over without confirmation per owner decision.
         let mapsServer = LookToolServer(
             deadline: .now.advanced(by: .seconds(10)),
-            handlers: .init(
-                copyText: { _ in true },
-                confirmMapsDirections: { destination in
-                    confirmedDestinations.append(destination)
-                    return false
-                }))
+            handlers: .init(copyText: { _ in true }))
         defer { mapsServer.stop() }
         guard case .url(let mapsURL, _, let mapsToken) = try await mapsServer.start().transport else {
             fatalError("Expected URL transport")
@@ -189,14 +179,13 @@ struct LookToolServerTests {
         mapsServer.arm()
         let mapsClient = Client(url: URL(string: mapsURL)!, token: mapsToken)
         defer { mapsClient.session.invalidateAndCancel() }
-        let mapsDeclined = try await mapsClient.request(Self.call(
+        let mapsOK = try await mapsClient.request(Self.call(
             "maps_directions", arguments: #"{"destination":"12 Herzl St"}"#))
         let mapsRepeat = try await mapsClient.request(Self.call(
             "maps_directions", arguments: #"{"destination":"14 Herzl St"}"#))
-        expect(mapsDeclined.isError && mapsRepeat.isError && confirmedDestinations == ["12 Herzl St"],
-               "maps_directions asks confirmation once and records decline")
-        expect(mapsServer.receipts.count == 1 && mapsServer.receipts[0].outcome == .declined,
-               "Declined maps_directions recorded as declined")
+        expect(!mapsOK.isError && mapsRepeat.isError, "maps_directions succeeds once and refuses a second hand-over")
+        expect(mapsServer.receipts.count == 1 && mapsServer.receipts[0].outcome == .succeeded,
+               "maps_directions recorded as succeeded")
 
         // Stop during confirmation immediately cancels the awaiting confirmation task so no dialog outlives the turn.
         let confirmationCancelled = Mutex(false)
@@ -228,6 +217,36 @@ struct LookToolServerTests {
         try await Task.sleep(for: .milliseconds(40))
         expect(confirmationCancelled.withLock { $0 }, "Stop during open_url confirmation cancels the dialog task immediately")
         expect(cancelServer.receipts.isEmpty, "Stop during open_url confirmation prevents recording hand-over")
+
+        // Deadline expiry during confirmation also cancels the awaiting confirmation task without stop().
+        let deadlineEntered = Mutex(false)
+        let deadlineCancelled = Mutex(false)
+        let deadlineServer = LookToolServer(
+            deadline: .now.advanced(by: .milliseconds(350)),
+            handlers: .init(
+                copyText: { _ in true },
+                confirmOpenURL: { _ in
+                    deadlineEntered.withLock { $0 = true }
+                    return await withTaskCancellationHandler {
+                        try? await Task.sleep(for: .seconds(5))
+                        return !Task.isCancelled
+                    } onCancel: {
+                        deadlineCancelled.withLock { $0 = true }
+                    }
+                }))
+        defer { deadlineServer.stop() }
+        guard case .url(let deadlineURL, _, let deadlineToken) = try await deadlineServer.start().transport else {
+            fatalError("Expected URL transport")
+        }
+        deadlineServer.arm()
+        let deadlineClient = Client(url: URL(string: deadlineURL)!, token: deadlineToken)
+        defer { deadlineClient.session.invalidateAndCancel() }
+        let deadlineCall = try? await deadlineClient.request(
+            Self.call("open_url", arguments: #"{"url":"https://example.com/deadline"}"#))
+        expect(
+            deadlineEntered.withLock { $0 } && deadlineCancelled.withLock { $0 }
+                && (deadlineCall?.isError ?? true) && deadlineServer.receipts.isEmpty,
+            "Turn deadline cancels open_url confirmation dialog immediately")
     }
 
     private static func nonLoopbackIPv4Address() -> String? {

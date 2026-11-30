@@ -11,7 +11,6 @@ final class DialogController: NSObject, NSWindowDelegate {
     private var continuation: CheckedContinuation<Int, Never>?
     private var activeRequestID: UUID?
     private var activeRequest: DialogRequest?
-    private var activePresentedAt: ContinuousClock.Instant?
 
     init(settings: AppSettings, onPresentationChanged: @escaping (Bool) -> Void) {
         self.settings = settings
@@ -20,8 +19,7 @@ final class DialogController: NSObject, NSWindowDelegate {
 
     func confirm(
         title: String, message: String?, symbol: String?, tone: DialogTone, confirmTitle: String,
-        confirmRole: DialogAction.Role, dismissTitle: String = String(localized: "Cancel"),
-        confirmArmDelay: Duration = .zero
+        confirmRole: DialogAction.Role, dismissTitle: String = String(localized: "Cancel")
     ) async -> Bool {
         let request = DialogRequest(
             title: title, message: message, symbol: symbol, tone: tone,
@@ -29,7 +27,7 @@ final class DialogController: NSObject, NSWindowDelegate {
                 DialogAction(title: confirmTitle, role: confirmRole),
                 DialogAction(title: dismissTitle, role: .cancel)
             ],
-            defaultIndex: 0, cancelIndex: 1, confirmArmDelay: confirmArmDelay)
+            defaultIndex: 0, cancelIndex: 1)
         return await present(request) == 0
     }
 
@@ -123,7 +121,6 @@ final class DialogController: NSObject, NSWindowDelegate {
                 self.continuation = continuation
                 self.activeRequestID = requestID
                 self.activeRequest = request
-                self.activePresentedAt = ContinuousClock.now
                 onPresentationChanged(true)
                 let width = dialogWidth(for: request)
                 let content = dialogHostingView(request: request, width: width)
@@ -136,7 +133,7 @@ final class DialogController: NSObject, NSWindowDelegate {
                     guard let self else { return }
                     switch key {
                     case .cancel:
-                        finish(request.cancelIndex, force: true)
+                        finish(request.cancelIndex)
                     case .confirm:
                         finish(request.defaultIndex)
                     case .increment, .decrement:
@@ -164,7 +161,7 @@ final class DialogController: NSObject, NSWindowDelegate {
 
     private func cancelIfShowing(requestID: UUID) {
         guard activeRequestID == requestID, let request = activeRequest else { return }
-        finish(request.cancelIndex, force: true)
+        finish(request.cancelIndex)
     }
 
     private func dialogWidth(for request: DialogRequest) -> CGFloat {
@@ -196,18 +193,11 @@ final class DialogController: NSObject, NSWindowDelegate {
             width: width, minHeight: 0)
     }
 
-    private func finish(_ index: Int, force: Bool = false) {
+    private func finish(_ index: Int) {
         guard let continuation else { return }
-        if !force, let request = activeRequest, index != request.cancelIndex,
-            let presentedAt = activePresentedAt,
-            !request.isConfirmArmed(presentedAt: presentedAt, now: ContinuousClock.now)
-        {
-            return
-        }
         self.continuation = nil
         activeRequestID = nil
         activeRequest = nil
-        activePresentedAt = nil
         onPresentationChanged(false)
         let closing = panel
         panel = nil

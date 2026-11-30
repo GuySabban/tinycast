@@ -135,9 +135,9 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Tier B always asks; open_url and maps_directions also ask before sending screen-derived data out.
+    /// Tier B always asks; open_url also asks because query strings can exfiltrate screen text (T29).
     var requiresConfirmation: Bool {
-        tier == .change || self == .openURL || self == .mapsDirections
+        tier == .change || self == .openURL
     }
 
     var description: String {
@@ -146,7 +146,7 @@ enum LookTool: String, CaseIterable, Hashable, Sendable {
         case .calendarDraftEvent: "Open the calendar event editor prefilled with title, start, and duration."
         case .mailDraft: "Open an unsent email draft in the default mail app."
         case .openURL: "Open an http or https URL in the default browser after confirmation."
-        case .mapsDirections: "Open Apple Maps with directions to an address or place after confirmation."
+        case .mapsDirections: "Open Apple Maps with directions to an address or place."
         case .reminderCreate: "Create a reminder in Apple Reminders."
         case .calendarRead: "Read calendar events in a date range."
         case .calendarCreateEvent: "Save a new event directly to the calendar."

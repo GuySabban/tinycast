@@ -373,8 +373,8 @@ Planned tools, in the order they would be built:
 | `copy_text` | A | Puts text on the pasteboard | `Paster` |
 | `calendar_draft_event` | A | Opens the event editor prefilled (notes capped at 280 chars / 4 lines, shown in full); Return saves | `CalendarCoordinator`, an absolute start on `EventDraft` |
 | `mail_draft` | A | Opens an unsent draft in the default mail app | A `mailto:` URL: recipients, subject, body |
-| `open_url` | A, with the full URL shown, 600 ms confirm arming delay and Return needed; refuses loopback/localhost/private-network hosts (stricter defaults taken pending the owner) | Opens a public `http` or `https` page in the default browser | `NSWorkspace`, `LookActionURL`'s scheme and host checks |
-| `maps_directions` | A, with the destination shown, 600 ms confirm arming delay and Return needed (stricter default taken pending the owner) | Opens Maps with a route | `LookActionURL`'s Maps builder |
+| `open_url` | A, with the full URL shown and Return needed | Opens an `http` or `https` page in the default browser | `NSWorkspace`, `LookActionURL`'s scheme checks |
+| `maps_directions` | A | Opens Maps with a route | `LookActionURL`'s Maps builder |
 | `reminder_create` | B | Adds a reminder | EventKit; a new permission |
 | `calendar_read` | B | Reads events in a date range (to find a free slot) | EventKit, already granted for the calendar feature |
 | `calendar_create_event`, `calendar_change_event` | B | Saves or edits without the editor | EventKit |
@@ -384,15 +384,13 @@ Planned tools, in the order they would be built:
 | `run_applescript`, `run_shell` | C | Anything | **Not recommended at all**: AI-generated scripts |
 
 `open_url` needs Return even in tier A because a URL can carry screen content to someone else's
-server in its query string (T29). Three stricter defaults were taken in step 11 pending the owner:
-`maps_directions` also confirms with the destination shown before handing over to Apple Maps;
-`open_url` refuses loopback, `localhost`, local/single-label and private-network targets (including
-decimal, hex, octal, shorthand IPv4 and IPv4-mapped IPv6 spellings); and both confirmation dialogs
-apply a 600 ms confirm arming delay so a stray Return already on its way cannot approve (Escape
-cancels immediately). External hand-overs launch only after the act turn finishes, at most one
-hand-over attempt (approved or declined) is allowed per turn, a turn cancel or deadline dismisses
-any open confirmation dialog, and an approved hand-over whose turn later fails or cancels is shown
-as not opened.
+server in its query string (T29). On 2026-11-30 the owner confirmed the plan stands as written for
+`maps_directions` (no extra confirmation dialog), `open_url` hosts (any valid `http`/`https` host
+behind the confirmation dialog, including loopback/LAN), and `open_url` confirmation timing (no
+600 ms arming delay; Return confirms immediately on a fresh press). External hand-overs launch only
+after the act turn finishes, at most one hand-over attempt (approved or declined) is allowed per
+turn, a turn cancel or deadline dismisses any open confirmation dialog, and an approved hand-over
+whose turn later fails or cancels is shown as not opened.
 
 Rules for every tool:
 
