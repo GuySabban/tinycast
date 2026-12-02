@@ -74,7 +74,10 @@ Reminders on this Mac and return only "saved" or "not saved" to the model.
 Plain-text answers do not require a tool. `calendar_read` is the only tool that reads private data,
 and Look does not send mail. An event title can be text someone else wrote (an invitation): it
 enters the turn as data, the reply says so, and every change it could lead to still needs its own
-confirmation. A saved event or reminder syncs to the
+confirmation. One path has no second confirmation: after a confirmed `calendar_read`,
+`maps_directions` can open Maps with a destination that contains calendar text, which then reaches
+Apple Maps. The owner accepted this risk on 2026-12-02 ("Leave as is") and turned down refusing
+Maps or adding a dialog after a calendar read. A saved event or reminder syncs to the
 account its calendar or list belongs to (iCloud, Google, Exchange). Handing a URL, a recipient or a destination to another app can
 pass Look-derived data to that app; browser navigation and directions can make network requests.
 

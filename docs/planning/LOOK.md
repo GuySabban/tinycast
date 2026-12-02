@@ -392,6 +392,11 @@ after the act turn finishes, at most one hand-over attempt (approved or declined
 turn, a turn cancel or deadline dismisses any open confirmation dialog, and an approved hand-over
 whose turn later fails or cancels is shown as not opened.
 
+**Accepted risk, decided by the owner on 2026-12-02 ("Leave as is"):** after a confirmed
+`calendar_read`, event titles are in the turn, and `maps_directions` still opens Maps with no
+dialog, so calendar text can reach Apple Maps as a destination without a second confirmation. He
+turned down refusing `maps_directions` after a confirmed read and adding a dialog for it (T29).
+
 Rules for every tool:
 
 - **Fixed schema.** Unknown tool, unknown field, wrong type, over-long string or out-of-range date:
