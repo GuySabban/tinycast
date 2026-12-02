@@ -107,6 +107,25 @@ offline guard cases in the fork-owned `LookTurnsTests` and `LookToolServerTests`
 See [LOOK §14](LOOK.md#14-seam-budget) for the measured upstream footprint through step 11:
 the original seam budget was missed and not refactored in step 12.
 
+## Phase L step 13
+
+One existing upstream file changed: `Tinycast/App/AppCore.swift` (`lookCoordinator`) gained the
+`lookReminders` writer and four `toolHandlers` (`confirmChange` via `DialogController`,
+`createCalendarEvent` via `CalendarStore.createEvent`, `requestReminderAccess`, `createReminder`),
+about 16 lines, with no restructuring. `Scripts/run-tests.sh` compiles the new
+`LookConfirmation.swift` into the Look harness source list. `Localizable.xcstrings` gained 16 strings.
+`calendar_read` (owner's decision, 2026-11-30: "Titles and times") added one more handler in
+`AppCore.swift` (`readCalendarEvents`, six lines), a 12-line additive `events(from:to:)` on the
+upstream `Tinycast/Features/Calendar/Service/CalendarStore.swift`, the fork-owned
+`LookCalendarReading.swift` and 17 more strings.
+The dialog gained read-only detail rows, additively: a `details` case on `DialogAccessory` and
+`hasControl` in `DialogRequest.swift`, a `confirm(title:caption:details:…)` and a width case in
+`DialogController.swift`, a read gate that holds ↵ and the confirm button while scrolling `details` rows are unread
+(`DialogController.swift`, `DialogView.swift`; other accessories never set it), and the new fork-owned
+`Tinycast/Windows/Dialog/DialogDetailRows.swift`. The Reminders permission text in `Info.plist` and
+`InfoPlist.xcstrings` now also names Look.
+Everything else is in fork-owned files under `Tinycast/Features/Look/` and `Tests/Look*`.
+
 ## Merges
 
 Each upstream merge, with what conflicted and how long it took (routine step 7). Details are in

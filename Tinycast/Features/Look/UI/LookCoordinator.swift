@@ -289,7 +289,7 @@ final class LookCoordinator {
         let handOver = receipts[index]
         let opened: Bool
         switch handOver.kind {
-        case .copyText:
+        case .copyText, .reminderCreate, .calendarRead, .calendarCreateEvent:
             return
         case .calendarDraftEvent(let title, let start, let duration, let location, let notes):
             let draft = EventDraft(
@@ -374,7 +374,7 @@ final class LookCoordinator {
             date: Date(),
             timeZone: .current,
             language: Locale.preferredLanguages.first ?? "en",
-            tools: LookTool.tierATools
+            tools: LookTool.actTools
         )
     }
 

@@ -376,7 +376,7 @@ Planned tools, in the order they would be built:
 | `open_url` | A, with the full URL shown and Return needed | Opens an `http` or `https` page in the default browser | `NSWorkspace`, `LookActionURL`'s scheme checks |
 | `maps_directions` | A | Opens Maps with a route | `LookActionURL`'s Maps builder |
 | `reminder_create` | B | Adds a reminder | EventKit; a new permission |
-| `calendar_read` | B | Reads events in a date range (to find a free slot) | EventKit, already granted for the calendar feature |
+| `calendar_read` | B | Reads events in a date range (to find a free slot): title, start, end and all-day flag only, from the calendars switched on in Spotcast, at most 50 events, after a confirmation that says exactly that (owner, 2026-11-30: "Titles and times"; he turned down busy-times-only and the version with location, notes and attendees) | EventKit, already granted for the calendar feature |
 | `calendar_create_event`, `calendar_change_event` | B | Saves or edits without the editor | EventKit |
 | `safari_read_tab`, `safari_open_tab` | B | Reads the front tab's URL, title and text; opens a tab | Apple Events to Safari; the Automation permission, asked once per target app |
 | `mail_send`, `mail_read_selected` | B | Sends, or reads the selected message | Apple Events to Mail; Automation permission |
@@ -391,6 +391,11 @@ behind the confirmation dialog, including loopback/LAN), and `open_url` confirma
 after the act turn finishes, at most one hand-over attempt (approved or declined) is allowed per
 turn, a turn cancel or deadline dismisses any open confirmation dialog, and an approved hand-over
 whose turn later fails or cancels is shown as not opened.
+
+**Accepted risk, decided by the owner on 2026-12-02 ("Leave as is"):** after a confirmed
+`calendar_read`, event titles are in the turn, and `maps_directions` still opens Maps with no
+dialog, so calendar text can reach Apple Maps as a destination without a second confirmation. He
+turned down refusing `maps_directions` after a confirmed read and adding a dialog for it (T29).
 
 Rules for every tool:
 
@@ -533,7 +538,9 @@ hotkey after the one-time notice), D39, D43 and D44 (withdraw on-device recognit
 unused code), D46 (loopback MCP subject to verification), D47 (staged tool set), D48 (consent by tier),
 D50 (no third-party dependencies), D51 (Codex only for now), D52 (no offline fallback), D53 (same
 model for both turns initially). **Explicitly decided:** D49 (a), change the no-tools rule for
-Look's act turn only, with section 8's limits. **Still open after step 5:** whether the isolation
+Look's act turn only, with section 8's limits. **Decided by the owner on 2026-11-30 ("Titles and times"):** `calendar_read` sends
+title, start, end and all-day flag only, from the calendars switched on in Spotcast, capped at 50
+events, behind the confirmation dialog. **Still open after step 5:** whether the isolation
 rerun warrants the D46 fallback, a different suggest model if latency misses the target, or any
 future route. **Unchanged:**
 D32 (display under the pointer),
