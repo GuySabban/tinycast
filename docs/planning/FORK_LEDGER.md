@@ -96,6 +96,13 @@ before resolving it. New files the fork owns (`Scripts/fork/`, `docs/planning/`)
 | L11 | `Tinycast/Windows/Dialog/DialogView.swift` | `maxMessageHeight`, `body` message view | Renders full selectable message text directly and applies a `ScrollView` only when `DialogController` supplies a screen-bounded `maxMessageHeight` | Keeps long `open_url` confirmation URLs fully visible on screen without a 180 pt scroll box hiding the tail |
 | L11 | `Tinycast/Resources/Localizable.xcstrings` | 15 new keys, in sorted position | Added tier A receipt labels (including `.notOpened`), `open_url` confirmation title, and `Location` with translations in all eight languages | Satisfies upstream's localization check across all eight shipped languages |
 | L11 | `Scripts/run-tests.sh` | fork harness block (`LookTests`, `LookToolServerTests`, `LookCoordinatorTests`) | Added `EventDraft.swift`, `LookState.swift`, and `LookSuggestion.swift` to the corresponding Look harness compile lists | Compiles the tier A receipt model and `EventDraft` hand-over tests without modifying upstream harnesses |
+| v0.19.1 | `Scripts/run-tests.sh` | harness registrations, `--index`, full-run dispatch | Kept the fork's standalone harnesses and Node fixture; dispatch upstream's hosted `TinycastTests` through `xcodebuild` in place of the removed upstream harness list. Include `QuickLookPolicy` and the clipboard capture protocol in the three fork harnesses that compile `ClipboardManager`. | Preserves one full-run entry point and focused fork harness runs; does not retain retired upstream harnesses or remove hosted suites' index entries |
+| v0.19.1 | `Tests/TinycastTests/HotKeys/HotKeyTests.swift` | `unbindable` | Moved the existing P2.6 expectation for `.searchWeb` to upstream's replacement Swift Testing suite; renamed the expectation to cover all query-driven commands | Maintains hotkey coverage across the test migration without adding a standalone copy |
+| v0.19.1 | `Tinycast/App/AppCore.swift` | `lookCoordinator` | Pass a one-argument closure to Look's `copyText` handler; make the same adjustment in the fork-owned `LookTurns` and `LookCoordinator` defaults | Upstream added a defaulted pasteboard argument to `Paster.copyPlainText`; Look still copies plain text to the same general pasteboard (D40) |
+| v0.19.1 | `Tinycast/Features/TextInjection/Service/TextInjector.swift` | `PasteboardCaptureControlling` | Move the unchanged protocol into `PasteboardCaptureControlling.swift` in the same folder | Fork harnesses can compile the shipped clipboard manager against its real conformance without compiling the full text injector or duplicating the protocol |
+
+The v0.19.1 window-controller resolution preserves the existing Look dismissal hook next to
+upstream's new Quick Look dismissal; it does not add another fork line to that seam.
 
 `Tinycast.xcodeproj/project.pbxproj` is regenerated from `project.yml` by `xcodegen generate` and is
 never edited by hand.
@@ -137,6 +144,7 @@ Each upstream merge, with what conflicted and how long it took (routine step 7).
 | 2026-11-13 | `v0.12.11`, the newest stable tag (Phase 1 step 9) | Nothing to merge | None: already an ancestor | 0 |
 | 2026-11-13 | `upstream/main` `6fa8ba12`, eight commits (Phase 1 step 9 trial) | No | `project.pbxproj` only, resolved by the routine | About a minute |
 | 2026-11-30 | `v0.17.0` (`c2690533`), PR #19 | Yes (`2241daa5`) | See [PR #19](https://github.com/GuySabban/tinycast/pull/19) | Not remeasured; already merged for step 12 |
+| 2026-12-06 | `v0.19.1` (`01d99266`) | Trial; not landed | `Scripts/run-tests.sh` and `Tests/HotKeyTests.swift` followed the Swift Testing migration; regenerated `project.pbxproj`; kept both dismissal hooks in `PaletteWindowController.swift` | About 10 min including VM validation |
 
 At the next stable tag, upstream's move to `com.abueammar.tinycast` arrives. The Task 2
 `AppIndex` note above then needs rewording, since `ownBundlePrefix` will match the Dev build's new

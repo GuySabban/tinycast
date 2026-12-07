@@ -60,7 +60,7 @@ final class LookCoordinator {
             try await LookCoordinator.captureUnderPointer()
         },
         readContext: @escaping @MainActor () -> LookPrompt.Context,
-        toolHandlers: LookToolServer.Handlers = .init(copyText: Paster.copyPlainText),
+        toolHandlers: LookToolServer.Handlers = .init(copyText: { Paster.copyPlainText($0) }),
         makeTurns: (@MainActor (AIImage, LookPrompt.Context, String, InstalledAILaunch) ->
             any LookTurnSession)? = nil,
         openLookScreen: @escaping @MainActor () -> Void,

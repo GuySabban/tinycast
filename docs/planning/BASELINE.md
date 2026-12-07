@@ -733,6 +733,26 @@ The signed M3/macOS 27.2 checks are deferred and listed separately in the
 memory are not acceptance measurements. No runtime code, outbound permissions or payloads
 changed in step 12.
 
+## Upstream v0.19.1 trial merge (2026-12-06)
+
+Trial from `026cf015`, upstream tag `01d99266`. Devin VM: macOS 26.6.2 (25G83), arm64,
+Xcode 27.0 RC (27A266a), Dark mode, global `AppleLanguages` set to `en-US`.
+
+| Check | Result and comparison |
+| --- | --- |
+| Unsigned Debug build | `** BUILD SUCCEEDED **`; one AppIntents metadata-extraction warning on the incremental build, the same warning class already recorded, and no compiler warnings |
+| `./Scripts/run-tests.sh` | All 15 standalone fork harnesses passed in 71 s, and all 12 Node checks passed. Hosted Swift Testing ran 2,910 tests in 108 suites: 107 suites passed; only `NotesEditorTests` failed (26 issues). Exit 65. |
+| `./Scripts/lint.sh` | `✓ lint-clean`, 5 warnings, the same five force-cast diagnostics as plain v0.19.1. Down from 79 at `026cf015` under SwiftLint 0.65.1: upstream disables `optional_data_string_conversion` (29 prior warnings), replaces the old harnesses and removes other reported style violations. The Model purity check is clean. |
+
+Upstream replaced 117 standalone harness registrations with hosted Swift Testing; the previous
+131/132 and new suite counts are not like-for-like. `NotesEditorTests` is still the sole failing
+suite. An unsigned, targeted run of unmodified v0.19.1 also failed its Notes editor suite (55 tests,
+26 issues), in the same mouse/selection tests. The tag does not fix this failure on the VM.
+
+The fork Web Search and Homebrew coordinator harnesses pass, as do hosted `SharedStateMirrorTests`
+and `HotKeyTests`. The Settings-to-main route was traced in source; no live UI round trip, signed
+behavior, owner Mac checks or acceptance performance measurements were run.
+
 ## Repository
 
 On 2026-11-13 the clone was arranged as `RISKS_AND_DECISIONS.md` section 4 describes. `upstream` is
