@@ -14,6 +14,7 @@ final class ClipboardCoordinator {
     /// One Copy Text at a time: a newer trigger cancels the helper an older one is waiting on.
     private var textTask: Task<Void, Never>?
     private var pasteSequence: PasteSequence?
+    private let editRunner: ClipboardEditRunner
 
     init(
         clipboardStore: ClipboardStore,
@@ -33,6 +34,10 @@ final class ClipboardCoordinator {
         self.windowController = windowController
         self.paletteCoordinator = paletteCoordinator
         self.core = core
+        editRunner = ClipboardEditRunner(
+            store: clipboardStore, palette: palette,
+            editText: { [unowned core] in await core.editClipboardText($0) },
+            showMessage: { [unowned core] in core.showMessage($0, tone: $1) })
     }
 
     /// Off means the poller stops, the database closes and nothing new is ever recorded.
@@ -88,11 +93,10 @@ final class ClipboardCoordinator {
     }
 
     func paste(_ item: ClipboardItem) {
-        let previous = windowController.previousApp
-        paletteCoordinator.hidePalette(restoreFocus: false)
+        let target = paletteCoordinator.dismissForPaste()
         // A paste promotes the item, so follow it and keep the moved row highlighted.
-        if Paster.paste(item, store: clipboardStore, previousApp: previous) {
-            selectClip(item)
+        if Paster.paste(item, store: clipboardStore, into: target) {
+            palette.selectClip(item, in: clipboardStore)
         } else {
             reportUnavailable(item)
         }
@@ -100,17 +104,15 @@ final class ClipboardCoordinator {
 
     /// A file's path stays valid text after the file goes, so this never reports it missing.
     func pasteAsPlainText(_ item: ClipboardItem) {
-        let previous = windowController.previousApp
-        paletteCoordinator.hidePalette(restoreFocus: false)
-        if Paster.pastePlainText(item, store: clipboardStore, previousApp: previous) {
-            selectClip(item)
+        let target = paletteCoordinator.dismissForPaste()
+        if Paster.pastePlainText(item, store: clipboardStore, into: target) {
+            palette.selectClip(item, in: clipboardStore)
         }
     }
 
     func pasteKeepingWindowOpen(_ item: ClipboardItem) {
-        if !windowController.pasteKeepingWindowOpen(item, store: clipboardStore) {
-            reportUnavailable(item)
-        }
+        guard Paster.write(item, store: clipboardStore) else { return reportUnavailable(item) }
+        Paster.pasteContents(into: paletteCoordinator.pasteTarget, delivery: .inPlace)
     }
 
     /// Each press pastes the next older entry into the app in front, never promoting it.
@@ -118,16 +120,24 @@ final class ClipboardCoordinator {
         let now = Date()
         // Dropped rather than queued, so a held shortcut cannot paste a burst of entries.
         if let pasteSequence, pasteSequence.isSettling(at: now) { return }
-        guard let target = paletteCoordinator.targetApp else { return }
+        guard let target = paletteCoordinator.pasteTarget else { return }
         // A copy made just before the press must reach history, or the walk starts one entry late.
         clipboardManager.prepareForTinycastPasteboardMutation()
         var sequence = continuingPasteSequence(at: now)
         while let item = sequence.next(in: clipboardStore.items) {
             if paletteCoordinator.isVisible { paletteCoordinator.hidePalette() }
             // An image or file gone from disk writes nothing, so the press moves on to the next.
-            guard Paster.pasteInPlace(item, store: clipboardStore, into: target) else { continue }
+            guard Paster.write(item, store: clipboardStore) else { continue }
             sequence.recordPaste(changeCount: NSPasteboard.general.changeCount, at: now)
             pasteSequence = sequence
+            Paster.pasteContents(
+                into: target, delivery: .inPlace,
+                completion: { [weak self] delivered, count in
+                    guard let self, !delivered, NSPasteboard.general.changeCount == count else { return }
+                    pasteSequence?.retryLastPaste(changeCount: count)
+                    core.showMessage(
+                        String(localized: "Couldn’t paste. The item is on the clipboard."), tone: .danger)
+                })
             return
         }
         core.showMessage(String(localized: "Nothing left to paste"), tone: .neutral)
@@ -142,10 +152,20 @@ final class ClipboardCoordinator {
         return PasteSequence(history: clipboardStore.items, changeCount: changeCount, now: now)
     }
 
-    /// A write only fails on a vanished file, and a palette that just closes explains nothing.
+    /// A palette that just closes explains nothing.
     private func reportUnavailable(_ item: ClipboardItem) {
-        guard item.kind == .file else { return }
-        core.showMessage(String(localized: "That file has moved or been deleted."), tone: .danger)
+        switch item.kind {
+        case .text: return
+        case .image:
+            core.showMessage(String(localized: "That image is no longer available."), tone: .danger)
+        case .file:
+            core.showMessage(String(localized: "That file has moved or been deleted."), tone: .danger)
+        }
+    }
+
+    func delete(_ item: ClipboardItem) {
+        clipboardStore.remove(item)
+        windowController.quickLook.close()
     }
 
     /// Both the ⌃⇧X chord and the menu row land here, so neither can skip the confirmation.
@@ -154,11 +174,13 @@ final class ClipboardCoordinator {
             core.cloudSyncCoordinator.syncsClipboard
             ? String(
                 localized: """
-                    Are you sure you want to delete all clipboard history entries on every Mac?
+                    Are you sure you want to delete all clipboard history entries on every Mac? \
+                    Pinned entries are kept.
                     """)
             : String(
                 localized: """
-                    Are you sure you want to proceed with deleting all clipboard history entries?
+                    Are you sure you want to delete all clipboard history entries? Pinned entries \
+                    are kept.
                     """)
         guard
             await core.confirm(
@@ -166,6 +188,7 @@ final class ClipboardCoordinator {
                 symbol: PaletteMode.clipboard.systemImage, confirmTitle: String(localized: "Delete All"))
         else { return }
         clearHistory()
+        windowController.quickLook.close()
     }
 
     /// Reachable with the feature off, so what was kept before can still be erased afterwards.
@@ -178,7 +201,7 @@ final class ClipboardCoordinator {
     func copyToClipboard(_ item: ClipboardItem) {
         paletteCoordinator.hidePalette(restoreFocus: false)
         if Paster.copy(item, store: clipboardStore) {
-            selectClip(item)
+            palette.selectClip(item, in: clipboardStore)
         } else {
             reportUnavailable(item)
         }
@@ -196,7 +219,14 @@ final class ClipboardCoordinator {
         AppLauncher.showInFinder(url)
     }
 
-    /// Nil only for a vanished file, which the HUD reports rather than hand over a dead path.
+    func toggleQuickLook(_ item: ClipboardItem) {
+        guard let url = clipURL(for: item) else { return }
+        // A captured image's file is named by UUID.
+        let title = item.kind == .image ? String(localized: "Image") : nil
+        windowController.quickLook.toggle(url, title: title)
+    }
+
+    /// Nil only for a vanished file or image, which the HUD reports rather than hand over a dead path.
     func dragPayload(for item: ClipboardItem) -> ClipDragPayload? {
         let payload = item.dragPayload
         guard case .file = payload else { return payload }
@@ -228,12 +258,7 @@ final class ClipboardCoordinator {
                 // A stat on an unmounted or network volume can stall, so it stays off-main.
                 let exists = await Task.detached { FileManager.default.fileExists(atPath: path) }.value
                 try Task.checkCancellation()
-                guard exists else {
-                    return item.kind == .file
-                        ? reportUnavailable(item)
-                        : core.showMessage(
-                            String(localized: "That image is no longer available."), tone: .danger)
-                }
+                guard exists else { return reportUnavailable(item) }
                 let text = try await ClipboardTextWorker.extract(item)
                 guard !text.isEmpty else {
                     return core.showMessage(String(localized: "No text found"), tone: .neutral)
@@ -262,43 +287,20 @@ final class ClipboardCoordinator {
     }
 
     func editClip(_ item: ClipboardItem) async {
-        guard item.kind == .text else { return }
-        guard let text = await core.editClipboardText(item.text ?? ""), !text.isEmpty else { return }
-        do {
-            guard let edited = try clipboardStore.updateText(text, of: item) else {
-                Paster.copyPlainText(text)
-                return
-            }
-            Paster.copy(edited, store: clipboardStore)
-            guard palette.mode == .clipboard else { return }
-            if !palette.clipboardFilter.matches(edited) { palette.clipboardFilter = .all }
-            if clipboardStore.rowIndex(of: edited, in: palette.query, filter: palette.clipboardFilter) == nil
-            {
-                palette.query = ""
-            }
-            selectClip(edited)
-            palette.preserveSelection()
-            palette.followToken = UUID()
-        } catch .tooLong {
-            let limit = ClipboardStore.maxTextLength.formatted()
-            core.showMessage(
-                String(localized: "Too long to save. Keep it under \(limit) characters."), tone: .danger)
-        } catch {
-            core.showMessage(String(localized: "Couldn’t save the clipboard entry"), tone: .danger)
-        }
+        await editRunner.edit(item)
     }
 
     /// Pin or unpin an entry; the selection and scroll follow the row as it moves.
     func togglePinnedClip(_ item: ClipboardItem) {
         clipboardStore.togglePinned(item)
-        selectClip(item)
+        palette.selectClip(item, in: clipboardStore)
         palette.followToken = UUID()
     }
+}
 
+extension PaletteState {
     /// Select `item`'s row as currently filtered; a moved row isn't always index 0.
-    private func selectClip(_ item: ClipboardItem) {
-        palette.selection =
-            clipboardStore.rowIndex(
-                of: item, in: palette.query, filter: palette.clipboardFilter) ?? 0
+    func selectClip(_ item: ClipboardItem, in store: ClipboardStore) {
+        selection = store.rowIndex(of: item, in: query, filter: clipboardFilter) ?? 0
     }
 }

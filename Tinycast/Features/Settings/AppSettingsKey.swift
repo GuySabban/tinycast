@@ -1,6 +1,6 @@
 import Foundation
 
-/// The UserDefaults keys `AppSettings` owns; `CaseIterable` so the backup harness enumerates them.
+/// The UserDefaults keys `AppSettings` owns; `CaseIterable` so a suite enumerates them.
 enum AppSettingsKey: String, CaseIterable {
     // Every raw value is spelled out so renaming a case can never rename a persisted key.
     case clipboardEnabled = "clipboardEnabled"
@@ -12,6 +12,7 @@ enum AppSettingsKey: String, CaseIterable {
     case hyperKeyIncludesShift = "hyperKeyIncludesShift"
     case hyperKeyQuickPress = "hyperKeyQuickPress"
     case hyperKeySecureInputCompatibility = "hyperKeySecureInputCompatibility"
+    case emojiEnabled = "emojiEnabled"
     case emojiSkinTone = "emojiSkinTone"
     case emojiGridColumns = "emojiGridColumns"
     case showInMenuBar = "showInMenuBar"
@@ -24,6 +25,9 @@ enum AppSettingsKey: String, CaseIterable {
     case interfaceSize = "interfaceSize"
     case compactMode = "compactMode"
     case compactBarCommands = "compactBarCommands"
+    case widgetLayout = "widgetLayout"
+    case weatherPlace = "weatherPlace"
+    case widgetFlight = "widgetFlight"
     case searchScopes = "launcherSearchScopes"
     case launcherShowsSuggestions = "launcherShowsSuggestions"
     case rootSearchSensitivity = "rootSearchSensitivity"

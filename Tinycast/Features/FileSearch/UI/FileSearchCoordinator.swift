@@ -25,7 +25,9 @@ final class FileSearchCoordinator {
         self.paletteCoordinator = paletteCoordinator
         self.windowController = windowController
         self.core = core
-        indexer.onIndexChanged = { [weak session] in session?.refresh() }
+        indexer.onIndexChanged = { [weak session, weak indexer] in
+            session?.refresh(clearResults: indexer?.hasIndex != true)
+        }
         indexer.onRecentChanged = { [weak session] in session?.refreshRecent() }
     }
 
@@ -115,6 +117,10 @@ final class FileSearchCoordinator {
         AppLauncher.showInFinder(result.url)
     }
 
+    func toggleQuickLook(_ result: FileSearchResult) {
+        windowController.quickLook.toggle(result.url)
+    }
+
     /// macOS's own share sheet, anchored to the palette's trailing edge so the row stays beside it.
     func share(_ result: FileSearchResult) {
         guard let provider = NSItemProvider(contentsOf: result.url),
@@ -144,11 +150,8 @@ final class FileSearchCoordinator {
         core.showMessage(String(localized: "Copied file"))
     }
 
-    /// Into whichever app the palette was summoned over, which is what the row's title names.
     func pasteFile(_ result: FileSearchResult) {
-        let previous = windowController.previousApp
-        paletteCoordinator.hidePalette(restoreFocus: false)
-        Paster.pasteFile(result.url, previousApp: previous)
+        Paster.pasteFile(result.url, into: paletteCoordinator.dismissForPaste())
     }
 
     func trash(_ result: FileSearchResult) {

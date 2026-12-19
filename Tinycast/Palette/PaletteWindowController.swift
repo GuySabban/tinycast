@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import QuickLookUI
 import SwiftUI
 
 @MainActor
@@ -9,11 +10,10 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private(set) var previousApp: NSRunningApplication?
     /// Our key window at summon time, so hiding hands focus back to Settings, not a stale app.
     private(set) weak var previousOwnWindow: NSWindow?
+    private(set) var previousTarget: InjectionTarget?
     private var popToRootTimer: Timer?
     // Reopen beat the timeout, so select the preserved query.
     private var queryWasPreserved = false
-    /// Set by a pop to root while hidden and spent by the next show: that screen is already fresh.
-    private(set) var isPoppedToRoot = false
     /// Resolved once per show; the top edge is the one that must not drift.
     private var anchor: CGPoint?
     // The laid-out frame's inset, including during synchronous resize callbacks.
@@ -21,6 +21,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     /// Live only between mouse-down and mouse-up on a drag handle; nil means a move was ours.
     private var drag: DragSession?
     private let dropGuides = PaletteDropGuideController()
+    let quickLook = PaletteQuickLookController()
     /// ⌘V: `Edit ▸ Paste` claims it before `sendEvent` whenever the board also carries text.
     private var pasteMonitor: Any?
     /// ⌘esc: the window server claims it, so no keystroke is left for the responder chain to see.
@@ -43,6 +44,10 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
 
     init(core: AppCore) {
         self.core = core
+        super.init()
+        quickLook.onKeyLost = { [unowned core] in
+            core.paletteCoordinator.hidePalette(restoreFocus: false)
+        }
     }
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -53,25 +58,18 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     /// The palette's own view, for AppKit UI that must be anchored to it rather than drawn.
     var anchorView: NSView? { panel?.isVisible == true ? panel?.contentView : nil }
 
-    /// What the palette covered when it was summoned, for anything it expands into on dismissal.
-    var previousTarget: InjectionTarget? {
-        InjectionTarget.behindPalette(ownWindow: previousOwnWindow, app: previousApp)
-    }
-
     func show() {
         Signposts.interval("PaletteWindowController.show") {
-            isPoppedToRoot = false
             core.palette.focusToken = UUID()
-            // Summoned over one of our own windows: there is no external paste or focus target.
-            let frontmost = FrontmostApp.current
-            let ownPID = NSRunningApplication.current.processIdentifier
-            previousApp = frontmost?.processIdentifier == ownPID ? nil : frontmost
-            // Recorded even when another app is frontmost: our panels take key without activating.
             let key = NSApp.keyWindow
-            // A mode switch re-shows the palette while it holds key; keep what it recorded then.
-            if key !== panel { previousOwnWindow = key }
-            // Once per summon, and from `previousApp`, so the label names the paste target.
-            core.palette.pasteTarget = PasteTarget(app: previousApp)
+            // A mode switch must keep the editor or app that held the caret at summon time.
+            if !isVisible || key !== panel {
+                let frontmost = FrontmostApp.current
+                previousApp = frontmost == .current ? nil : frontmost
+                previousOwnWindow = key
+                previousTarget = InjectionTarget.behindPalette(ownWindow: key, app: previousApp)
+                core.palette.pasteTarget = PasteTarget(app: previousTarget?.externalApp)
+            }
             let panel = ensurePanel()
             // Undo a sink a modal left behind, unless one is still up.
             if NSApp.modalWindow == nil { panel.level = .palette }
@@ -129,8 +127,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
 
     /// A local monitor sees the key before menu dispatch; returning nil swallows it.
     private func installPasteMonitor() {
-        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-            [weak self] event in
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.panel?.isKeyWindow == true,
                 Self.commandCharacter(from: event) == "v"
             else { return event }
@@ -149,6 +146,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func hide(restoreFocus: Bool) {
+        previousTarget = nil
         NotesPanel.refusesInheritedKey = previousOwnWindow?.isVisible != true
         panel?.orderOut(nil)
         NotesPanel.refusesInheritedKey = false
@@ -157,6 +155,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         core.calendarCoordinator.paletteDidHide()
         core.roomCoordinator.paletteDidHide()
         core.lookCoordinator.paletteDidHide()
+        quickLook.close()
         core.palette.noteVisible(false)
         core.clipboardStore.setTextSearchActive(false)
         // Drop the anchor, so the next summon re-resolves for the screen in use then.
@@ -186,8 +185,9 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             popToRoot()
             return
         }
-        popToRootTimer = Timer.scheduledTimer(withTimeInterval: timeout.interval, repeats: false) {
-            [weak self] _ in
+        popToRootTimer = Timer.scheduledTimer(
+            withTimeInterval: timeout.interval, repeats: false
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.popToRootTimer = nil
@@ -200,7 +200,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private func popToRoot() {
         core.fileSearch.cancel()
         core.palette.prepare(mode: .launcher)
-        isPoppedToRoot = true
     }
 
     /// Skip the Pop to Root Search delay, for a close that means to reset as well as hide.
@@ -219,15 +218,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         return true
     }
 
-    @discardableResult
-    func pasteKeepingWindowOpen(_ item: ClipboardItem, store: ClipboardStore) -> Bool {
-        Paster.pasteInPlace(item, store: store, into: previousApp)
-    }
-
-    func pasteStringKeepingWindowOpen(_ text: String) {
-        Paster.pasteStringInPlace(text, into: previousApp)
-    }
-
     // MARK: - NSWindowDelegate
 
     /// Not for a dialog or a modal: hiding tears down a running command.
@@ -235,6 +225,10 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         commandEscapeTap.disable()
         guard isVisible, !core.isShowingDialog else { return }
         if core.palette.menuOpen { return }
+        if quickLook.isVisible {
+            quickLook.noteKeyLost()
+            return
+        }
         // A file panel sets its own level under ours, so sink rather than dismiss.
         if NSApp.modalWindow != nil {
             panel?.level = .normal
@@ -272,6 +266,25 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             let contentSize = panel.frame.insetBy(dx: renderingOutset, dy: renderingOutset).size
             panel.setFrameOrigin(
                 PalettePlacement.frame(at: snapped, size: contentSize, outset: renderingOutset).origin)
+        }
+    }
+
+    // MARK: - Quick Look
+
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel?) -> Bool {
+        MainActor.assumeIsolated { quickLook.acceptsControl }
+    }
+
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel?) {
+        guard let panel else { return }
+        MainActor.assumeIsolated { quickLook.beginControl(of: panel) }
+    }
+
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel?) {
+        guard let panel else { return }
+        MainActor.assumeIsolated {
+            quickLook.endControl(of: panel)
+            if isVisible { self.panel?.makeKey() }
         }
     }
 
@@ -436,6 +449,11 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                     core.customCommandCoordinator.saveCustomCommand()
                 default: break
                 }
+                return true
+            }
+            if core.palette.mode == .launcher, let zoom = Self.emojiGridZoom(from: event),
+                zoom != .actualSize, core.widgets.resizeSelected(by: zoom == .zoomIn ? 1 : -1)
+            {
                 return true
             }
             if self.core.palette.mode == .emoji, let zoom = Self.emojiGridZoom(from: event) {

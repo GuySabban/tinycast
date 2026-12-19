@@ -5,11 +5,11 @@ verifying a change is [testing.md](testing.md).
 
 ## Requirements
 
-- macOS 26 or later (Liquid Glass).
+- An Apple silicon Mac running macOS 26 or later.
 - Xcode 27: it provides the SwiftUI macro plugin and the SDK.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen), and for linting:
   `brew install swiftlint`.
-- Node, for the generators and the local test stub servers `run-tests.sh` drives. It is the only
+- Node, for the generators and the local stub servers some test suites start. It is the only
   scripting runtime here; building the app still needs none of it.
 
 ## First-time setup
@@ -33,7 +33,8 @@ open Tinycast.xcodeproj    # then ⌘R
 Or from the command line:
 
 ```sh
-xcodebuild -project Tinycast.xcodeproj -scheme Tinycast -configuration Debug build
+xcodebuild -project Tinycast.xcodeproj -scheme Tinycast -configuration Debug \
+    -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/DerivedData build
 ```
 
 `xcodebuild` uses whatever `xcode-select` points at; if that's the Command Line Tools rather than
@@ -115,30 +116,16 @@ file added since reads _cannot find type X in scope_, in every file, until you r
 also mixes Release entries in with Debug and lets them win. `Scripts/sync-lsp.sh` keeps the mode
 `manual`, where `.compile` is the single source of truth.
 
-### Symbols in `Tests/`
+### Tests in the editor
 
-`xcodebuild` never compiles the harnesses (they are not in the Xcode project), so nothing emits a
-compile command for them, and without one an open harness reports every shipped type it uses as _cannot
-find in scope_. Measured on `FuzzTests.swift`: 60 errors with no entry, 0 with one.
-
-```sh
-./Scripts/run-tests.sh --index    # merge the harness compile commands into .compile
-```
-
-It reads the source lists from `run-tests.sh` itself, so they cannot drift from what the suite actually
-compiles. `Scripts/sync-lsp.sh` runs it too. Three things it has to get right, all of which fail
-silently otherwise: every path is absolute, because `sourcekit-lsp` resolves the command itself and does
-not apply `directory` to relative arguments; the command carries an explicit `-sdk`; and each entry
-claims **only files under `Tests/`**: its harness plus any helper compiled beside it. The command
-still lists every shipped source it compiles, so symbols resolve inside the harness, but claiming a
-shipped source too would hand it this three-file command instead of the app's, and `.compile` is
-last-wins.
-
-A benchmark that stays out of the suite still needs flags, so `run-tests.sh` registers it as
-`run index <name> <source...>`: `--index` emits its compile command and the runner never queues it.
-
-Re-run it after adding a harness, then **Swift: Restart LSP Server** from the Command Palette; an
+`TinycastTests` is an ordinary target of the project, so `.compile` covers the suites once a build has
+compiled them: the **Build Tinycast.app (debug)** task builds with `build-for-testing` for that reason.
+Re-run it after adding a suite, then **Swift: Restart LSP Server** from the Command Palette; an
 already-running server does not re-read `.compile`.
+
+Xcode's test navigator lists and runs the suites with no setup. VS Code's Swift extension discovers
+tests only in SwiftPM packages, so there run a suite with
+`xcodebuild test … -only-testing:TinycastTests/<Suite>` ([testing.md](testing.md#the-test-suite)).
 
 ## Linting
 
@@ -156,14 +143,15 @@ missing plural form, a stale entry, or a translation whose format specifiers dif
 
 ## Localization
 
-```sh
-./Scripts/sync-strings.sh   # build, merge new UI strings into Localizable.xcstrings, then check it
-```
+After batching UI source text changes, run `./Scripts/sync-strings.sh` once. It shares the signed
+Debug build directory with tests. Without a signing identity, use `./Scripts/sync-strings.sh --unsigned`
+to build in `build/strings`.
 
-`xcodebuild` extracts strings but never writes them back to the catalog (only a build in Xcode's IDE
-does), so run this after changing UI text, then translate what it added (Xcode's catalog editor, or
-the JSON directly). A string whose source changed leaves its old entry stale; delete it. The rules for
-writing localizable code are in [standards.md](standards.md#localization).
+The script builds, merges extracted strings into the catalog and checks translations. If the check
+reports missing or stale entries, translate or remove them and run `./Scripts/lint.sh`. It checks
+the catalog without rebuilding. Run the [test suite](testing.md#the-test-suite) with `xcodebuild test`
+after catalog changes so the host picks up the updated resources.
+See [standards.md](standards.md#localization) for the localization rules.
 
 To see a language without changing the setting, launch the Debug build with
 `-AppleLanguages '(de)'`; add `-NSDoubleLocalizedStrings YES` to find labels that truncate.
@@ -192,9 +180,8 @@ The config sticks to rules that catch defects and stays quiet about style, becau
 formatter**, on measured evidence. Formatting is
 Xcode's re-indent (⌃I), as it always has been. Two consequences worth knowing:
 
-- `empty_count` is **disabled**, and `isEmpty`-style rewrites are unsafe here generally:
-  `LauncherRankingRecord` and `PaletteRowIndex` have a `count` that is a hit count, not a collection
-  count. A rule that rewrites `count > 0` to `!isEmpty` on them does not compile.
+- `empty_count` is **disabled**. `LauncherRankingRecord.count` tracks hits, so replacing
+  `count > 0` with `!isEmpty` would fail to compile.
 - `force_try` is an error; `force_cast` only warns, because the AX and AppKit bridges have four
   legitimate ones.
 

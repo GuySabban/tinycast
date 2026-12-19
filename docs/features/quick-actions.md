@@ -26,10 +26,10 @@ selectable Markdown renderer with AI Chat.
   `QuickActionCoordinator.run(_:)`, which captures the target **before** hiding the palette. An
   external app remains the usual target; a selected passage in the Notes editor is captured directly
   from its text view. Hiding there rather than at each caller keeps the two paths identical.
-- **Enabling is consent, and it is the only place Accessibility is requested.** The toggle confirms
-  through `DialogController` first and then calls `Permissions.ensureAccessibility()`, the pattern
-  `SnippetCoordinator.setSnippetsEnabled` established. Everything else (a shortcut press, a
-  delivery) uses `isAccessibilityTrusted()` and degrades to a HUD.
+- **Enabling requires consent.** The toggle confirms through `DialogController` before calling
+  `Permissions.ensureAccessibility()`. Running an action on an external selection also calls
+  `Permissions.canControl(_:prompt:)` for that app. Enabling the feature
+  alone never reads a selection.
 - **Tinycast is never an event target.** `QuickActionRunner.selection(in:using:)` refuses our own
   bundle identifier, and `TextInjector.targetAcceptsInjection` refuses it again before every event post,
   along with anything raised while Secure Event Input is up. Notes is the narrow in-process exception:
@@ -39,8 +39,8 @@ selectable Markdown renderer with AI Chat.
   replace text the first had already changed. `QuickActionCoordinator` holds a single task and
   refuses a second while it lives; a generation token stops a task that finishes after being
   replaced (by a retranslate, say) from clearing the newer handle.
-- **`Model/` stays Foundation-only.** `QuickActionTests` compiles that folder standalone, which is
-  what keeps `FoundationModels`, `Translation` and `NaturalLanguage` in `Service/` and `UI/`.
+- **`Model/` stays Foundation-only.** `FoundationModels`, `Translation` and `NaturalLanguage` live in
+  `Service/` and `UI/`, so `QuickActionTests` checks every `Model/` type without a framework session.
 - **Quick Actions route themselves.** `quickActionModel` is a second routing decision, defaulting to
   Apple Intelligence and falling back to chat's model. A shortcut pressed all day should not bill an
   API every time, and that is not a choice chat's default can make on its behalf.
@@ -111,7 +111,7 @@ prompt, because importing them would change results without the reader seeing th
 
 `CustomQuickAction` is `id`, `name`, `iconSymbol`, `instructions`, `previewsResult`, `createdAt`.
 `CustomQuickActionStore` keeps them as JSON in Application Support, ordered by `createdAt`, under an
-injected directory so the harness gets a throwaway one. Name and instructions must be non-empty;
+injected directory so `QuickActionTests` gets a throwaway one. Name and instructions must be non-empty;
 nothing else is rejected, including a name a shipped action already uses.
 
 **Replace / Preview rides the record.** `QuickActionSettings` keys on `BuiltInQuickAction`, which
@@ -141,7 +141,7 @@ Only Fix Grammar applies unseen: it changes what was wrong, where a rewrite chan
 Summarize can never be told to replace text unseen; it answers a question _about_ the text, so
 replacing the text with the answer has to be a choice made in the panel. Every other default is a
 **Replace / Preview** popup in the pane, a popup rather than a second checkbox, because the trailing
-checkbox column means "show in the launcher" in every pane the app has. `QuickActionSettings` stores
+checkbox controls whether the action appears in launcher search. `QuickActionSettings` stores
 only what the reader actually changed, so a new action arrives with its own default rather than
 whatever a missing key would have meant.
 
@@ -241,9 +241,11 @@ text-marker range browsers use instead. `AXManualAccessibility` is set on the ap
 first, because Chromium builds its accessibility tree only once something asks and Chrome, Electron
 apps and VS Code otherwise answer every attribute with nothing.
 
-When Accessibility yields nothing, `TextInjector.copySelection` borrows a ⌘C: snapshot the
-pasteboard, pause clipboard history, synthesise the chord, wait for `changeCount` to **move**, read,
-restore, resume. The pause keeps the borrowed copy out of history. Only one borrow runs at a time:
+A denied request, Secure Input or a password field ends the read before any copy or provider call.
+An allowed control with no readable text can still use `TextInjector.copySelection`. It snapshots the
+pasteboard, pauses history and sends ⌘C. It accepts a single change of pasteboard ownership
+and rechecks the count before restoring the original. Multiple changes, cancellation or lost access
+leave the board alone and resume history. The pause keeps the borrowed copy out of history. Only one borrow runs at a time:
 a second would snapshot the first one's copy and read its restore as a selection, so it returns
 nothing instead. It lives on
 `TextInjector` because the pasteboard has one owner: the same lease, queue and `ClipboardManager`
@@ -326,6 +328,6 @@ failure handler, so automatic expansion stays silent as before.
 - Translate Arabic text into Arabic (Saudi Arabia), or English text into English (UK): the panel shows
   the text unchanged rather than calling the pair unsupported.
 - Revoke Accessibility while enabled: a HUD explains instead of failing silently.
-- Harnesses: `QuickActionTests` (action metadata, prompt boundaries, preview choices, routes and
+- Suites: `QuickActionTests` (action metadata, prompt boundaries, preview choices, routes and
   their repair) and
   `TextDiffTests` (exact chunks, coalescing, Unicode, ties, token boundaries and fast paths).

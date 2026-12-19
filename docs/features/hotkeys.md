@@ -5,11 +5,13 @@
 - `KeyShortcut`: Sendable model, Carbon keycode + modifiers, layout-aware glyphs via `UCKeyTranslate`.
 - `HotKeyBinding`: what an action is bound to: `.combo(KeyShortcut)`,
   `.doubleTap(DoubleTapModifier)`, sided `.modifier` / `.doubleModifier`, `.globe`, or `.doubleGlobe`.
-- `HotKeyCenter`: the Carbon `RegisterEventHotKey` layer, pausable.
+- `HotKeyCenter` wraps Carbon's `RegisterEventHotKey`. `HotKeyManager` takes a
+  `HotKeyRegistering` so tests can check which shortcuts it would register.
 - Dictation alone also observes Carbon's key-release event for hold-to-talk.
 - `DoubleTapModifier` / `DoubleTapDetector`: the double-tap recognizer.
 - `ModifierKey` / `ModifierKeyDetector`: reported sides, lone presses, taps and holds.
-- `ModifierTapMonitor`: the shared modifier-only tap, including Dictation's hold/release callbacks.
+- `ModifierTapMonitor` owns the modifier-only tap and Dictation's hold and release callbacks.
+  Its installer accepts a private Mach port for the dispatch suite.
 
 `HotKeyManager` owns them all: persistence, conflict lookup, and dispatch. Every action reads and
 writes one `HotKeyBinding`, so all cases share persistence, conflict detection, the recorder and
@@ -169,7 +171,7 @@ register a modifier-only shortcut at all, so this is a separate engine that meet
 at `HotKeyBinding`.
 
 `DoubleTapDetector` is the recognizer: Foundation-only, pure, and clock-injected (`now` is a caller-
-supplied monotonic timestamp), so `Tests/HotKeyTests.swift` drives it without an event tap. A **tap**
+supplied monotonic timestamp), so `HotKeyTests` drives it without an event tap. A **tap**
 is a press that starts from no modifiers held, keeps exactly one of the four held with no `fn`
 alongside, sees no key press or mouse click, and is released within `maxHold` (250 ms). A
 **double-tap** is a second tap of the same modifier
@@ -191,9 +193,9 @@ details are load-bearing:
 - It is `.tailAppendEventTap`, unlike the two head-inserted taps, so it observes events **after**
   `HyperKeyTap`'s rewrite. A Hyper-remapped right-side modifier therefore arrives as the full ⌃⌥⇧⌘
   chord and correctly reads as "not a lone modifier"; the left-side twin still double-taps.
-- Like every keyboard tap it needs the **Accessibility** grant, and it never prompts for it. The
-  binding records regardless; the recorder shows an inline warning that opens System Settings, and the
-  one-second health timer installs the tap the moment the grant lands.
+- The monitor never prompts. Its one-second health check keeps a working listener even when app
+  control is unavailable. It resets interrupted presses, re-enables a disabled tap and retries a missing
+  or invalid one. The recorder's inline warning opens System Settings.
 
 ⇧ is bindable this way even though `KeyShortcut` rejects a bare ⇧ combo: a double-_tap_ is unambiguous
 where a bare ⇧ combo would shadow typing.
@@ -210,8 +212,8 @@ matching, so existing combo hotkeys fire from Hyper+key with no extra registrati
 
 Which key is chosen persists as a `HyperKeyPhysicalKey` raw value under `hyperKeyPhysicalKey`;
 renaming a case is a migration, and a removed case decodes to `.none`. Function keys are not offered
-as Hyper keys, so Hyper Key needs only the existing Accessibility grant and does not request Input
-Monitoring.
+as Hyper keys. The manager currently checks Accessibility trust before installing its modifying tap.
+Optional HID observation checks Input Monitoring separately without requesting it.
 
 `HyperKeyManager.apply()` is the one funnel. Settings, sleep, lock, session switches, blocking apps
 and the system notifications under [Lifecycle](#lifecycle) all call it, and it converges on what the
@@ -227,10 +229,9 @@ suppress it. The key must therefore stop being Caps Lock **at the source**: whil
 Hyper, `KeyboardRemapper` puts a `UserKeyMapping` entry remapping it to **F18** on every keyboard
 (see below). The tap then intercepts F18 in its place. The remap never survives a reboot.
 
-A Caps Lock that still arrives raw means some keyboard has lost the remap. The tap passes it through
-as Caps Lock and `HyperKeyManager` re-merges every keyboard; when one needed it, the latch that press
-set is undone. Nothing else changes the latch while the key is remapped, so a raw press with every
-keyboard already mapped leaves it alone.
+A raw Caps Lock can mean a keyboard lost the remap. The tap passes it through as Caps Lock and
+`HyperKeyManager` checks every keyboard. It undoes the latch that press set only when a keyboard
+confirms a repair. A raw press with every keyboard already mapped leaves the latch alone.
 
 Once remapped, Caps Lock arrives as **keyDown/keyUp** rather than `flagsChanged`. Both ends are
 converted into Left Command `flagsChanged` transitions, so everything downstream sees the Hyper chord
@@ -244,21 +245,32 @@ installed or repaired.
 
 ### Per-keyboard remapping
 
-`KeyboardRemapper` writes through `HIDEventSystem`, the private IOKit SPI `hidutil` itself drives. It is
+`KeyboardRemapper` writes through a `KeyboardMappingSystem`. The app uses `HIDEventSystem`, which
+drives the same private IOKit SPI as `hidutil`. `HyperKeyTests` supplies fake keyboards. The SPI is
 bound with `dlsym` in `Platform/HIDEventSystem.swift`, the only file that touches it, so a macOS that
 drops a symbol reports `.remapUnavailable` instead of crashing. Each keyboard's original Caps Lock
 mapping is preserved. A matching entry already placed by another tool is left unowned; Tinycast only
 restores an original while the keyboard still carries its own installed mapping. Entries for other
-keys and later replacements by other tools survive teardown. A keyboard that rejects the write is
-skipped and stays plain Caps Lock; only every connected keyboard rejecting it reports
-`.remapUnavailable`. A modifier Hyper key needs no remap, so cleanup still pending on some keyboard
-never blocks it. With no keyboard connected, as after wake before a Bluetooth keyboard
-reconnects, the remap succeeds and hot plug places it.
+keys and later replacements by other tools survive teardown. If every connected keyboard refuses
+the write, setup reports `.remapUnavailable`. A modifier Hyper key needs no remap, so pending cleanup
+never blocks it. With no keyboard connected, as after wake before a Bluetooth keyboard reconnects,
+the remap succeeds and hot plug places it.
+
+macOS can accept a write before the keyboard shows the new mapping. An unconfirmed write keeps
+the tap, the instance lock and the recovery record in place. If at least one keyboard accepts
+the write but none confirms it during setup, the shared health ticker checks again once. Tinycast
+retries only if the original mapping or its own previous route is still there. A late mapping
+needs no second write, and a new mapping from another app is left alone.
+
+Diagnostics shows **Remapped Keyboards** only when a route needs a mapping and a keyboard is
+connected. If no keyboard currently has the requested mapping, it shows **Unavailable**. Refresh
+reads the current mappings without writing to the keyboard.
 
 Recovery records are saved before each write, keyed by the HID service's registry ID and the current
-boot session. A route change records both its old and new mappings until the write completes. A crash
-on either side of the write therefore restores the original, even with Hyper Key set to None on the
-next launch. Failed cleanup retains its record and is retried on relaunch or keyboard reconnection.
+boot session. After a write, the remapper reads back the entries for the affected key. A route
+change keeps both its old and new mappings in the journal until the keyboard confirms the new one.
+This preserves the original even when a write reports success but leaves the old mapping in place.
+Unconfirmed cleanup retains its record for the next launch or keyboard reconnection.
 Records from another boot are ignored because HID mappings do not survive a reboot. The client stays
 alive after first use so connected keyboards receive the remap or finish pending cleanup.
 
@@ -416,17 +428,17 @@ it, so ✦Q can be neither recorded nor fired while it is on.
 ### Lifecycle
 
 The modifying tap needs the **Accessibility** grant. Choosing a key in Settings is the one place
-that prompts for it. Nothing polls while a key is live:
+that prompts for it. Once the key is working, Tinycast responds to system events.
 
-- the tap re-enables itself when the system disables it on timeout or user input;
-- the Darwin notification `com.apple.coregraphics.eventTapRemoved` rebuilds a tap macOS removed, which
-  also re-checks the grant;
-- `com.apple.tcc.access.changed` re-applies a second later, once tccd's change reads back;
+- The tap re-enables itself when the system disables it on timeout or user input.
+- On `com.apple.coregraphics.eventTapRemoved`, Tinycast rebuilds the tap and checks the grant again.
+- On `com.apple.tcc.access.changed`, Tinycast waits a second for the grant to update before retrying.
+  Quit cancels the retry and prevents queued callbacks from reapplying a keyboard mapping.
 - Secure Input arrives as notifications, and a lost remap shows itself as a raw Caps Lock.
 
-The one-second watchdog runs only while waiting (for a grant, a refused remap or a blocker) and
-retries `apply()`. The HID remap outlives the process, so `applicationWillTerminate` takes it off every
-keyboard before exiting.
+The one-second watchdog retries `apply()` while waiting for a grant, a refused remap or a blocker.
+An active key with an unconfirmed initial mapping gets a single follow-up check. The HID remap
+outlives the process, so `applicationWillTerminate` takes it off every keyboard before exiting.
 
 ## Recorder
 

@@ -1,7 +1,26 @@
 import Foundation
 
+protocol RemappableKeyboard {
+    var registryID: UInt64 { get }
+    var name: String { get }
+}
+
+/// What the remapper needs from the HID system, so a suite never writes to a real keyboard.
 @MainActor
-final class KeyboardRemapper {
+protocol KeyboardMappingSystem: AnyObject, SendableMetatype {
+    associatedtype Keyboard: RemappableKeyboard
+    var keyboards: [Keyboard] { get }
+    var onKeyboardConnected: ((Keyboard) -> Void)? { get set }
+    func keyMappings(of keyboard: Keyboard) -> [HIDKeyMapping]
+    func setKeyMappings(_ mappings: [HIDKeyMapping], on keyboard: Keyboard) -> Bool
+    func watchConnections()
+}
+
+extension HIDEventSystem: KeyboardMappingSystem {}
+extension HIDEventSystem.Keyboard: RemappableKeyboard {}
+
+@MainActor
+final class KeyboardRemapper<System: KeyboardMappingSystem> {
     private struct Recovery: Codable {
         let bootSessionID: String
         let keyboards: [String: SavedMapping]
@@ -20,8 +39,8 @@ final class KeyboardRemapper {
         }
     }
 
-    private enum Update {
-        case unchanged, changed, failed
+    enum Update {
+        case unchanged, changed, unconfirmed, failed
     }
 
     private(set) var mapping: HIDKeyMapping?
@@ -32,13 +51,18 @@ final class KeyboardRemapper {
     private let instanceLock: RemapInstanceLock?
     private let bootSessionID: String?
     private var savedMappings: [String: SavedMapping] = [:]
-    private lazy var system: HIDEventSystem? = makeSystem()
+    private let systemFactory: () -> System?
+    private lazy var system: System? = makeSystem()
 
-    private static let recoveryKey = "hyperKeyKeyboardMappings"
+    private static var recoveryKey: String { "hyperKeyKeyboardMappings" }
 
-    init(defaults: UserDefaults = .standard, instanceLock: RemapInstanceLock? = nil) {
+    init(
+        defaults: UserDefaults, instanceLock: RemapInstanceLock? = nil,
+        makeSystem: @escaping () -> System?
+    ) {
         self.defaults = defaults
         self.instanceLock = instanceLock
+        systemFactory = makeSystem
         bootSessionID = Self.currentBootSessionID()
         reloadRecovery()
     }
@@ -50,24 +74,28 @@ final class KeyboardRemapper {
         savedMappings = recovery?.bootSessionID == bootSessionID ? recovery?.keyboards ?? [:] : [:]
     }
 
-    var keyboards: [HIDEventSystem.Keyboard] { system?.keyboards ?? [] }
+    var keyboards: [System.Keyboard] { system?.keyboards ?? [] }
 
-    var remappedKeyboardNames: [String] {
-        guard let mapping, let system else { return [] }
-        return system.keyboards.filter { system.keyMappings(of: $0).contains(mapping) }.map(\.name)
+    var remappedKeyboardNames: [String]? {
+        guard let mapping, let system else { return nil }
+        let keyboards = system.keyboards
+        guard !keyboards.isEmpty else { return nil }
+        return keyboards.filter { system.keyMappings(of: $0).contains(mapping) }.map(\.name)
     }
 
     var overriddenKeyboardNames: [String] {
         guard let mapping, let system else { return [] }
         return system.keyboards.filter { keyboard in
-            system.keyMappings(of: keyboard).contains { $0.source == mapping.source && $0 != mapping }
+            let existing = system.keyMappings(of: keyboard)
+            guard mapping.conflicts(with: existing) else { return false }
+            return savedMappings[String(keyboard.registryID)]?.ownedMapping(in: existing) == nil
         }.map(\.name)
     }
 
     @discardableResult
-    func apply(_ mapping: HIDKeyMapping?) -> Bool {
+    func apply(_ mapping: HIDKeyMapping?) -> Update {
         self.mapping = mapping
-        return reconcileAll().succeeded
+        return reconcileAll()
     }
 
     func clearLeftovers() {
@@ -75,13 +103,18 @@ final class KeyboardRemapper {
         reconcileAll()
     }
 
-    func repair() -> (succeeded: Bool, changed: Bool) {
-        guard mapping != nil else { return (true, false) }
+    func repair() -> Update {
+        guard mapping != nil else { return .unchanged }
         return reconcileAll()
     }
 
-    private func makeSystem() -> HIDEventSystem? {
-        guard let system = HIDEventSystem() else { return nil }
+    func retryUnconfirmed() {
+        guard mapping != nil else { return }
+        reconcileAll(retryingUnconfirmed: true)
+    }
+
+    private func makeSystem() -> System? {
+        guard let system = systemFactory() else { return nil }
         system.onKeyboardConnected = { [weak self, weak system] keyboard in
             guard let self, let system else { return }
             _ = withOwnership(unavailable: Update.unchanged) {
@@ -97,26 +130,29 @@ final class KeyboardRemapper {
     }
 
     @discardableResult
-    private func reconcileAll() -> (succeeded: Bool, changed: Bool) {
-        guard mapping != nil || defaults.object(forKey: Self.recoveryKey) != nil else { return (true, false) }
-        return withOwnership(unavailable: (false, false)) {
-            guard mapping != nil || !savedMappings.isEmpty else { return (true, false) }
-            guard bootSessionID != nil, let system else { return (false, false) }
+    private func reconcileAll(retryingUnconfirmed: Bool = false) -> Update {
+        guard mapping != nil || defaults.object(forKey: Self.recoveryKey) != nil else { return .unchanged }
+        return withOwnership(unavailable: .failed) {
+            guard mapping != nil || !savedMappings.isEmpty else { return .unchanged }
+            guard bootSessionID != nil, let system else { return .failed }
             let keyboards = system.keyboards
             sawKarabinerConflict = false
-            var failed = 0
+            var unchanged = false
+            var unconfirmed = false
             var changed = false
             for keyboard in keyboards {
-                switch update(keyboard, in: system) {
-                case .unchanged: break
+                switch update(keyboard, in: system, retryingUnconfirmed: retryingUnconfirmed) {
+                case .unchanged: unchanged = true
                 case .changed: changed = true
-                case .failed: failed += 1
+                case .unconfirmed: unconfirmed = true
+                case .failed: break
                 }
             }
-            // A keyboard that refuses is skipped, and one connected later is placed by hot plug.
-            let succeeded =
-                mapping == nil ? savedMappings.isEmpty : keyboards.isEmpty || failed < keyboards.count
-            return (succeeded, changed)
+            // A single accepted write keeps setup live. Cleanup must cover every owned mapping.
+            if mapping == nil, !savedMappings.isEmpty { return .failed }
+            if changed { return .changed }
+            if unchanged || keyboards.isEmpty { return .unchanged }
+            return unconfirmed ? .unconfirmed : .failed
         }
     }
 
@@ -131,7 +167,9 @@ final class KeyboardRemapper {
     }
 
     @discardableResult
-    private func update(_ keyboard: HIDEventSystem.Keyboard, in system: HIDEventSystem) -> Update {
+    private func update(
+        _ keyboard: System.Keyboard, in system: System, retryingUnconfirmed: Bool = false
+    ) -> Update {
         let id = String(keyboard.registryID)
         let existing = system.keyMappings(of: keyboard)
         let saved = savedMappings[id]
@@ -143,18 +181,27 @@ final class KeyboardRemapper {
                 return .unchanged
             }
             let restored = owned.restoring(saved.original, in: existing)
-            guard system.setKeyMappings(restored, on: keyboard) else { return .failed }
+            guard system.setKeyMappings(restored, on: keyboard),
+                system.keyMappings(of: keyboard).filter({ $0.source == owned.source }) == saved.original
+            else { return .failed }
             save(nil, for: id)
             return .changed
         }
 
+        let current = existing.filter { $0.source == mapping.source }
+        if retryingUnconfirmed {
+            // Another app may have taken over the key since the first write.
+            guard let saved, (saved.pending ?? saved.installed) == mapping,
+                owned != nil || current == saved.original
+            else { return .unchanged }
+        }
         if HyperKeyConflictPolicy.isKarabinerVirtualKeyboard(named: keyboard.name),
             mapping.conflicts(
                 with: owned.map { $0.restoring(saved?.original ?? [], in: existing) } ?? existing)
         {
             sawKarabinerConflict = true
         }
-        if existing.filter({ $0.source == mapping.source }) == [mapping] {
+        if current == [mapping] {
             if let saved {
                 if owned == nil {
                     save(nil, for: id)
@@ -165,7 +212,7 @@ final class KeyboardRemapper {
             return .unchanged
         }
         let wanted = mapping.replacingSource(in: existing)
-        let original = owned != nil ? saved?.original ?? [] : existing.filter { $0.source == mapping.source }
+        let original = owned != nil ? saved?.original ?? [] : current
         let pending = SavedMapping(
             original: original, installed: owned ?? mapping, pending: owned == nil ? nil : mapping)
         // Journal both sides of a route change before the HID write can outlive this process.
@@ -174,6 +221,9 @@ final class KeyboardRemapper {
             save(saved, for: id)
             return .failed
         }
+        // An acknowledged write may still leave the old route installed. Keep both recoverable.
+        guard system.keyMappings(of: keyboard).filter({ $0.source == mapping.source }) == [mapping]
+        else { return .unconfirmed }
         save(SavedMapping(original: original, installed: mapping), for: id)
         return .changed
     }
@@ -199,5 +249,11 @@ final class KeyboardRemapper {
         }
         guard status == 0 else { return nil }
         return String(bytes: bytes.prefix { $0 != 0 }, encoding: .utf8)
+    }
+}
+
+extension KeyboardRemapper where System == HIDEventSystem {
+    convenience init(defaults: UserDefaults = .standard, instanceLock: RemapInstanceLock? = nil) {
+        self.init(defaults: defaults, instanceLock: instanceLock, makeSystem: HIDEventSystem.init)
     }
 }

@@ -14,7 +14,7 @@ resolution-independent by construction.
   inverse `describe` lives beside it so the two cannot drift. The editor's preview calls the same
   `resolve` the runner does; a view that derived a rect itself would draw a lie.
 - **`resolve(describe(frame)) == frame` for any whole-point frame inside the box.** That identity is
-  what makes Capture trustworthy, and `WindowLayoutTests` sweeps it over four displays and three
+  what makes Capture trustworthy, and `WindowLayoutTests` sweeps it over three displays and three
   gaps. The converse does **not** hold (`resolve` clamps and floors), so only idempotence
   (`resolve(describe(resolve(e))) == resolve(e)`) is asserted for degenerate entries.
 - **A display is matched by `CGDisplayCreateUUIDFromDisplayID` and nothing else.** No name fallback,
@@ -33,7 +33,7 @@ resolution-independent by construction.
 - **`Model/` stays Foundation + CoreGraphics.** `CGDisplayCreateUUIDFromDisplayID` lives in
   ColorSync, so the UUID string is produced in `Service/AXScreens` and injected. `WindowLayoutAnchor`
   maps onto `WindowPlacementEngine.Anchor` rather than doing its own arithmetic; its SwiftUI
-  `Alignment` lives in the view, not the model, or the purity grep would catch it.
+  `Alignment` lives in the view, not the model, or the purity lint rule would catch it.
 
 ## Layout
 
@@ -53,8 +53,8 @@ resolution-independent by construction.
 | `UI/WindowLayoutCoordinator.swift` | AppKit                       | The one run funnel, the library, the editor handoff    |
 | `Settings/WindowLayout*.swift`     | SwiftUI                      | The pane's section and the editor panel                |
 
-The first seven compile into `Tests/WindowLayoutTests.swift`, so none of them may gain an AppKit,
-SwiftUI or `NSScreen` dependency.
+The first seven are what `WindowLayoutTests` drives, so none of them may gain an AppKit, SwiftUI
+or `NSScreen` dependency.
 
 ## Geometry
 
@@ -99,6 +99,10 @@ pulls a different app forward mid-pass.
    multi-window layout lands in one visible step.
 5. Opens what is missing, then waits for each window and places it.
 6. Focuses the frontmost entry's window, if the layout names one and the plan placed it.
+
+A failed window listing or denied target skips that app, including entries with arguments. An
+authorized app reporting an empty list still follows the normal launch path. Only successful opens
+enter the wait. Placement and focus recheck the running app.
 
 **Binding windows to entries** is greedy nearest-centre: among the app's unclaimed windows, the one
 whose centre is closest to the entry's target wins. An already-correct desktop is then a no-op and
@@ -211,7 +215,7 @@ also removes a whole failure class and any run-time dependency on `QuicklinkStor
 
 ## Testing
 
-`Tests/WindowLayoutTests.swift` covers the record and its entry id, the anchor grid and the
+`WindowLayoutTests` covers the record and its entry id, the anchor grid and the
 AX-orientation lock, exact resolver frames, off-origin and negative-coordinate displays, offsets and
 their clamping, degenerate fractions, gap arithmetic, `describe` at every anchor, the round-trip
 identity, per-axis anchor independence, absent-display skipping, window binding and its determinism,
@@ -220,6 +224,6 @@ plan only when its entry is placed, store CRUD including a duplicate's remapped 
 sanitisation and persistence, and a fuzz sweep over every anchor × fraction × offset × gap ×
 display.
 
-`AXWindowAccess`, `AXScreens`, `WindowInventory` and `WindowLayoutRunner` are not compiled into the
-harness and have no automated coverage, exactly as `WindowMover` and `SpaceSwitcher` do not. They need
-the manual sweep in [testing.md](../testing.md#manual-regression-sweep).
+`AXWindowAccess`, `AXScreens`, `WindowInventory` and `WindowLayoutRunner` have no automated
+coverage, exactly as `WindowMover` and `SpaceSwitcher` do not. They need the manual sweep in
+[testing.md](../testing.md#manual-regression-sweep).

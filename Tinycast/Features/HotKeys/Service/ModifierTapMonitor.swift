@@ -33,8 +33,28 @@ private func modifierTapEventTapCallback(
 @MainActor
 @Observable
 final class ModifierTapMonitor: HealthCheckable {
+    @MainActor
+    struct Installer {
+        let create: (CGEventMask, CGEventTapCallBack, UnsafeMutableRawPointer) -> CFMachPort?
+        let enable: (CFMachPort, Bool) -> Void
+        var isEnabled: (CFMachPort) -> Bool = { CGEvent.tapIsEnabled(tap: $0) }
+
+        static let session = Installer(
+            create: { mask, callback, userInfo in
+                // Appended, so HyperKeyTap's rewrite lands first.
+                CGEvent.tapCreate(
+                    tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                    eventsOfInterest: mask, callback: callback, userInfo: userInfo)
+            },
+            enable: { CGEvent.tapEnable(tap: $0, enable: $1) })
+    }
+
     /// True while something is bound and the tap can't be created; the recorder surfaces it.
     private(set) var needsAccessibility = false
+
+    func needsAccessibility(for binding: HotKeyBinding) -> Bool {
+        binding.usesModifierTapMonitor && needsAccessibility
+    }
 
     /// Fired on the tap's final release, so the key is up by the time the action runs.
     @ObservationIgnored var onTrigger: ((HotKeyBinding) -> Void)?
@@ -50,6 +70,7 @@ final class ModifierTapMonitor: HealthCheckable {
         }
     }
 
+    private let installer: Installer
     private var bound: Set<HotKeyBinding> = []
     @ObservationIgnored private var doubleTapDetector = DoubleTapDetector()
     @ObservationIgnored private var modifierDetector = ModifierKeyDetector()
@@ -66,6 +87,10 @@ final class ModifierTapMonitor: HealthCheckable {
     private var loggedTapFailure = false
 
     @ObservationIgnored weak var healthTicker: HealthTicker?
+
+    init(installer: Installer = .session) {
+        self.installer = installer
+    }
 
     // The tap holds an unretained `self`, so it must not outlive it.
     isolated deinit {
@@ -266,16 +291,9 @@ final class ModifierTapMonitor: HealthCheckable {
             | (1 << CGEventType.rightMouseDown.rawValue)
             | (1 << CGEventType.otherMouseDown.rawValue)
         guard
-            let port = CGEvent.tapCreate(
-                tap: .cgSessionEventTap,
-                // Appended, so `HyperKeyTap`'s rewrite lands first. See docs/features/hotkeys.md.
-                place: .tailAppendEventTap,
-                options: .listenOnly,
-                eventsOfInterest: mask,
-                callback: modifierTapEventTapCallback,
-                userInfo: Unmanaged.passUnretained(self).toOpaque())
+            let port = installer.create(
+                mask, modifierTapEventTapCallback, Unmanaged.passUnretained(self).toOpaque())
         else {
-            // Even a listen-only tap needs Accessibility; the health timer retries until granted.
             if !loggedTapFailure {
                 NSLog("Tinycast: Failed to create modifier event tap")
                 loggedTapFailure = true
@@ -288,7 +306,7 @@ final class ModifierTapMonitor: HealthCheckable {
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
         runLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: port, enable: true)
+        installer.enable(port, true)
         needsAccessibility = false
     }
 
@@ -298,30 +316,32 @@ final class ModifierTapMonitor: HealthCheckable {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
             self.runLoopSource = nil
         }
-        if let tapPort {
-            CGEvent.tapEnable(tap: tapPort, enable: false)
+        if let tapPort, CFMachPortIsValid(tapPort) {
+            installer.enable(tapPort, false)
             CFMachPortInvalidate(tapPort)
-            self.tapPort = nil
         }
+        tapPort = nil
     }
 
     /// Called when the system disables the tap; any half-tracked press is stale by then.
     fileprivate func tapWasDisabled() {
         resetDetectors()
-        if let tapPort { CGEvent.tapEnable(tap: tapPort, enable: true) }
+        if let tapPort { installer.enable(tapPort, true) }
     }
 
     /// One-second watchdog while something is bound. See docs/features/hotkeys.md#lifecycle.
     func healthCheck() {
         guard !bound.isEmpty, sessionActive else { return }
-        if tapPort == nil {
-            installTapIfNeeded()
-        } else if !Permissions.isAccessibilityTrusted() {
+        guard let tapPort else { return installTapIfNeeded() }
+        guard CFMachPortIsValid(tapPort) else {
+            tearDownTap()
+            return installTapIfNeeded()
+        }
+        guard !installer.isEnabled(tapPort) else { return }
+        tapWasDisabled()
+        if !installer.isEnabled(tapPort) {
             tearDownTap()
             needsAccessibility = true
-        } else if let tapPort, !CGEvent.tapIsEnabled(tap: tapPort) {
-            resetDetectors()
-            CGEvent.tapEnable(tap: tapPort, enable: true)
         }
     }
 }

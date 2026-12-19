@@ -137,6 +137,28 @@ Each upstream merge, with what conflicted and how long it took (routine step 7).
 | 2026-11-13 | `v0.12.11`, the newest stable tag (Phase 1 step 9) | Nothing to merge | None: already an ancestor | 0 |
 | 2026-11-13 | `upstream/main` `6fa8ba12`, eight commits (Phase 1 step 9 trial) | No | `project.pbxproj` only, resolved by the routine | About a minute |
 | 2026-11-30 | `v0.17.0` (`c2690533`), PR #19 | Yes (`2241daa5`) | See [PR #19](https://github.com/GuySabban/tinycast/pull/19) | Not remeasured; already merged for step 12 |
+| 2026-12-18 | `v0.22.0` (`9b36e135`) | Trial only | 12 conflicted paths; kept the Spotcast seams, adopted upstream's widget rows, Quick Look, Raycast backup notice and hosted tests | Not measured |
+
+The v0.22.0 trial changes these upstream seams relative to the tag:
+
+- `Tinycast/App/AppCore.swift`: keep Look's AI setting observation alongside widget layout tracking;
+  adapt Look's clipboard callback to the pasteboard-parameter API.
+- `Tinycast/Features/AI/Service/CodexAppServerClient.swift`: keep Look's configuration overrides
+  and bare-name requirement with upstream's bounded `CommandProbe` and cancellation check.
+- `Tinycast/Features/Launcher/Model/CommandID.swift`, `Tinycast/Features/Launcher/UI/LauncherList.swift`
+  and `LauncherScreen.swift`: keep Look's tint, the install card and selectable web results within
+  upstream's widget row and navigation model.
+- `Tinycast/Palette/PaletteWindowController.swift`: dismiss both Look and Quick Look on hide.
+- `Tinycast/Windows/Dialog/{DialogController,DialogRequest,DialogView}.swift`: add the upstream backup
+  notice to the existing cancelable dialog and keep Look's private-data confirmation read gate.
+- `Tinycast/Resources/Localizable.xcstrings`: keep the tag's translations and the 195 fork-only keys.
+- `Tinycast/Features/TextInjection/Service/TextInjector.swift`: move the existing pasteboard
+  protocol into its own file so fork harnesses can compile it in isolation.
+- `Scripts/run-tests.sh` and `Tests/TinycastTests/HotKeys/HotKeyTests.swift`: reuse #27's split between
+  standalone fork harnesses and hosted Swift Testing, migrate the Search the Web hotkey assertion,
+  and compile the shared command probe, paste target and widget model in the Look harnesses.
+- `Tinycast.xcodeproj/project.pbxproj`: regenerate from the merged `project.yml`, keeping the
+  fork's Release identity and including the hosted fork test.
 
 At the next stable tag, upstream's move to `com.abueammar.tinycast` arrives. The Task 2
 `AppIndex` note above then needs rewording, since `ownBundlePrefix` will match the Dev build's new

@@ -36,17 +36,17 @@ system-wide chord, and HIToolbox's TIS APIs remain the public input-source mecha
 
 ## Where things are
 
-| Folder                   | Holds                                                                                   |
-| ------------------------ | --------------------------------------------------------------------------------------- |
-| `Tinycast/App/`          | `@main`, the process roles, `AppDelegate`, `AppCore` (the composition root)             |
-| `Tinycast/DesignSystem/` | shared visual primitives; `Theme.swift` is the only design-token source                 |
-| `Tinycast/Platform/`     | system shims: `Permissions`, `AppPaths`, `Signposts`, `NotificationToken`, …            |
-| `Tinycast/Palette/`      | the palette shell: panel, window controller, `RootPaletteView`, `PaletteScreen`         |
-| `Tinycast/Windows/`      | the non-palette AppKit surfaces: `Dialog/`, `HUD/`, `About/`, `AppWindowController`     |
-| `Tinycast/Features/`     | one folder per feature; larger ones split `Model/` `Service/` `UI/` `Settings/`         |
-| `Tinycast/Migrations/`   | one-shot repairs of state an older release left behind, each deleted after one release  |
-| `Tests/`                 | the standalone harnesses: one Swift file each, no XCTest target                         |
-| `Scripts/`               | every executable script: test runner, data generators, packaging, linting, editor setup |
+| Folder                   | Holds                                                                                  |
+| ------------------------ | -------------------------------------------------------------------------------------- |
+| `Tinycast/App/`          | `@main`, the process roles, `AppDelegate`, `AppCore` (the composition root)            |
+| `Tinycast/DesignSystem/` | shared visual primitives; `Theme.swift` is the only design-token source                |
+| `Tinycast/Platform/`     | system shims: `Permissions`, `AppPaths`, `Signposts`, `NotificationToken`, …           |
+| `Tinycast/Palette/`      | the palette shell: panel, window controller, `RootPaletteView`, `PaletteScreen`        |
+| `Tinycast/Windows/`      | the non-palette AppKit surfaces: `Dialog/`, `HUD/`, `About/`, `AppWindowController`    |
+| `Tinycast/Features/`     | one folder per feature; larger ones split `Model/` `Service/` `UI/` `Settings/`        |
+| `Tinycast/Migrations/`   | one-shot repairs of state an older release left behind, each deleted after one release |
+| `Tests/TinycastTests/`   | the `TinycastTests` target: Swift Testing suites, one per file, mirroring `Tinycast/`  |
+| `Scripts/`               | every executable script: data generators, packaging, linting, editor setup             |
 
 | Read it before you                                         | Doc                                                          |
 | ---------------------------------------------------------- | ------------------------------------------------------------ |
@@ -73,8 +73,8 @@ feature's doc, under its own `## Invariants`.
   pane writes outside `UserDefaults` is a `SharedDomain`, or the main app writes its stale copy back.
   See [architecture.md](docs/architecture.md#processes).
 - **A file under `Features/*/Model/` may not import AppKit or SwiftUI**, and takes every environment
-  fact (clock, filesystem, home directory, rates) as an injected parameter. The harnesses compile the
-  shipped sources, so this is enforced by compilation rather than convention.
+  fact (clock, filesystem, home directory, rates) as an injected parameter. `./Scripts/lint.sh` fails
+  on such an import, and the injected environment is what lets a suite test the file deterministically.
 - **Swift 6 language mode: data-race violations are hard errors.** `@MainActor` is the default,
   model values shared across isolation boundaries are `Sendable`, and exclusive ownership transfer
   uses `sending`. Heavy or IO-bound work goes off-main. Prefer `@concurrent` async functions when work
@@ -125,12 +125,12 @@ feature's doc, under its own `## Invariants`.
 
 - **User-facing text is localized through `Localizable.xcstrings`**: SwiftUI literals as they are,
   `String(localized:)` wherever text travels as a `String`, one literal per sentence. Run
-  `./Scripts/sync-strings.sh` after changing any, and translate all eight languages in the same change.
-  See [standards.md](docs/standards.md#localization).
-- **Every symbol icon comes from the icon pack.** Settings tabs, system actions and built-in commands
-  pair an SF Symbol with an `IconTint` in their catalog; a user-made item keeps its symbol and takes its
-  feature tab's tint. All draw as `IconTile`. To add one, follow
-  [ui.md#adding-an-icon](docs/ui.md#adding-an-icon).
+  `./Scripts/sync-strings.sh` once after batching source text edits, then translate all eight languages.
+  Lint checks the finished catalog. See [development.md](docs/development.md#localization).
+- **Match symbol icons to the surface.** Settings, the main launcher list and widgets use `IconTile`.
+  System actions and built-in commands pair an SF Symbol with an `IconTint` in their catalog.
+  A user-made item keeps its symbol and takes its feature tab's tint. Dedicated feature lists use
+  `ResultRowSymbol` for the plain Clipboard History style. See [ui.md#icon-pack](docs/ui.md#icon-pack).
 - **A new preference also gets a `SettingsFileKey`** and its binding in `SettingsFileSchema`, so the
   opt-in `settings.json` mirror carries it; the exhaustive switch fails the build until it is bound.
   See [settings-file.md](docs/features/settings-file.md).
@@ -147,15 +147,19 @@ feature's doc, under its own `## Invariants`.
 - **Debug builds are their own channel** (`Tinycast Dev.app` / `com.abueammar.tinycast.dev`), so a
   local run never shares prefs, caches, TCC grants or the login item with an installed copy. Anything
   newly persisted must stay keyed by `Bundle.main.bundleIdentifier`.
+- **Tests are Swift Testing suites** (`@Suite`, `@Test`, `#expect`) in the `TinycastTests` target, hosted
+  by the Debug app. They run inside a real app process, so a suite never touches state the machine
+  shares: no `UserDefaults.standard`, `NSPasteboard.general` or real `AppPaths`; scratch state is the
+  suite's own. See [testing.md](docs/testing.md#writing-a-suite).
 - **XcodeGen owns the project.** `Tinycast.xcodeproj` is committed but generated from `project.yml`;
   after editing it, run `xcodegen generate` and commit both. No SwiftPM, and never `Bundle.module`.
 
 ## Before you finish
 
-Each item is explained in [testing.md](docs/testing.md#definition-of-done).
+Follow the [definition of done](docs/testing.md#definition-of-done) for the files you changed.
 
-- `./Scripts/run-tests.sh` passes.
-- The Debug build compiles with **no new warnings**.
-- `./Scripts/lint.sh` is clean.
-- `grep -rln 'import AppKit\|import SwiftUI\|import Cocoa' Tinycast/Features/*/Model/` returns nothing.
-- Any doc your change made wrong is fixed in the same commit.
+- For app and test changes, run the full suite and `./Scripts/lint.sh` once on the final inputs.
+  The test action builds Debug. Check its output for **no new warnings**.
+- Keep `build/DerivedData` for normal builds. Use `test-without-building` only with matching test
+  products. Reuse passing results when the inputs are unchanged.
+- Check documentation and tooling changes directly. Fix any docs made inaccurate in the same commit.

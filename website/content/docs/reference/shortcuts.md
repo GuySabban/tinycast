@@ -43,6 +43,19 @@ number row. See [the palette](/docs/palette#emacs-chords) for input-method behav
 | <kbd>⌘</kbd><kbd>return</kbd>                       | Put Answer in Search Bar (calculator)     |
 | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>return</kbd>           | Copy Calculation, on a calculator card    |
 
+### Widgets
+
+With [widgets](/docs/launcher/widgets) added and the search empty, press <kbd>↑</kbd> from the
+first result or the compact search field.
+
+| Key                                                 | Does                                         |
+| --------------------------------------------------- | -------------------------------------------- |
+| <kbd>←</kbd> / <kbd>→</kbd>                         | Previous or next widget                      |
+| <kbd>↓</kbd>                                        | Return to the first result                   |
+| <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↑</kbd>                | Previous page of the selected widget         |
+| <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↓</kbd>                | Next page of the selected widget             |
+| <kbd>⌘</kbd><kbd>+</kbd> / <kbd>⌘</kbd><kbd>−</kbd> | Widen or narrow a widget in a row of 2 or 3  |
+
 ## Quick AI
 
 | Key                      | Does                                                |
@@ -78,6 +91,7 @@ number row. See [the palette](/docs/palette#emacs-chords) for input-method behav
 | <kbd>⌘</kbd><kbd>.</kbd>                            | Pin / Unpin Entry          |
 | <kbd>⌘</kbd><kbd>E</kbd>                            | Edit Entry                 |
 | <kbd>⌘</kbd><kbd>F</kbd>                            | Show in Finder             |
+| <kbd>⌘</kbd><kbd>Y</kbd>                            | Quick Look                 |
 | <kbd>⌘</kbd><kbd>1</kbd> … <kbd>⌘</kbd><kbd>0</kbd> | Paste pinned entry 1 to 10 |
 | <kbd>⌃</kbd><kbd>X</kbd>                            | Delete Entry               |
 | <kbd>⌃</kbd><kbd>⇧</kbd><kbd>X</kbd>                | Delete All Entries         |
@@ -110,6 +124,7 @@ When **Default action** is set to Copy to Clipboard, <kbd>return</kbd> and
 | ------------------------------------ | ---------------------------------------- |
 | <kbd>return</kbd>                    | Open File / Open Folder                  |
 | <kbd>⌘</kbd><kbd>return</kbd>        | Show in Finder                           |
+| <kbd>⌘</kbd><kbd>Y</kbd>             | Quick Look                               |
 | <kbd>⌘</kbd><kbd>P</kbd>             | Filter by type                           |
 | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> | Copy File                                |
 | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd> | Paste File to …                          |

@@ -3,8 +3,6 @@ import Foundation
 import System
 
 enum BackupArchive {
-    static let fileExtension = "tinycast"
-
     enum ArchiveError: LocalizedError, Equatable {
         case cannotWrite
         case cannotRead
@@ -91,7 +89,7 @@ enum BackupArchive {
     }
 
     /// Skips any entry naming an absolute path or `..`, so a hostile archive cannot escape.
-    private static func containedEntry(
+    static func containedEntry(
         _ message: ArchiveHeader.EntryMessage, _ path: FilePath,
         _ data: ArchiveHeader.EntryFilterData?
     ) -> ArchiveHeader.EntryMessageStatus {

@@ -124,7 +124,7 @@ final class DialogController: NSObject, NSWindowDelegate {
         return state.text
     }
 
-    private func present(_ request: DialogRequest) async -> Int {
+    func present(_ request: DialogRequest) async -> Int {
         guard continuation == nil, !Task.isCancelled else { return request.cancelIndex }
         let requestID = UUID()
         return await withTaskCancellationHandler {
@@ -182,6 +182,8 @@ final class DialogController: NSObject, NSWindowDelegate {
 
     private func dialogWidth(for request: DialogRequest) -> CGFloat {
         switch request.accessory {
+        case .raycastBackup:
+            return RaycastBackupNotice.width(metrics: metrics)
         case nil:
             if (request.message?.count ?? 0) > 120 { return max(metrics.size.dialogWidth, 520) }
             return metrics.size.dialogCompactWidth
