@@ -1,6 +1,6 @@
 ---
 title: File search
-description: Find files and folders instantly from a private index on your Mac. Needs Full Disk Access.
+description: Find files and folders as you type, from a private index on your Mac. Needs Full Disk Access.
 ---
 
 Search file and folder names in the folders you choose. Tinycast builds its own index of those
@@ -19,10 +19,12 @@ typed.
 directly to build the index, and macOS protects many of them, so it needs this access to list them.
 
 Tinycast **checks** for access but **never asks** for it. **Settings → File Search** shows
-**Granted** or **Required**, with a button that opens System Settings → Privacy & Security → Full Disk
-Access. Turn on Tinycast there. If it isn't listed, click **+** and choose Tinycast from
-Applications. Indexing starts on its own once access is granted. If the pane still says
-**Required**, quit and reopen Tinycast.
+**Granted** or **Required**. Click the button to open **Privacy & Security** in System Settings.
+On macOS 27.3 and later, select **Full Disk Access**. Earlier versions open it directly.
+If Tinycast isn't listed, click **+** and choose Tinycast from **Applications**.
+
+Allow Tinycast to access the disk. Indexing starts automatically once Tinycast detects access.
+If File Search still shows **Required**, quit and reopen Tinycast.
 
 What the index holds, and where it goes:
 
@@ -61,6 +63,7 @@ result limit. It resets each time you open the palette.
 | ---------------------------------------- | ------------------------------------ |
 | Open File / Open Folder                  | <kbd>return</kbd>                    |
 | Show in Finder                           | <kbd>⌘</kbd><kbd>return</kbd>        |
+| Quick Look                               | <kbd>⌘</kbd><kbd>Y</kbd>             |
 | Share…                                   |                                      |
 | Copy File                                | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd> |
 | Paste File to …                          | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd> |
@@ -69,6 +72,9 @@ result limit. It resets each time you open the palette.
 | Add to Favorites / Remove from Favorites | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F</kbd> |
 | Move to Trash                            | <kbd>⌃</kbd><kbd>X</kbd>             |
 
+- **Quick Look** opens the file in the macOS Quick Look window. It's there only for files macOS can
+  preview, so not for folders or ZIP files. <kbd>esc</kbd>, <kbd>space</kbd> or
+  <kbd>⌘</kbd><kbd>Y</kbd> closes it, and the palette stays open behind it.
 - **Share…** opens the macOS share menu for AirDrop, Mail, Messages and more. The palette stays
   open beside it.
 - **Copy File** copies the file itself to the clipboard, so you can paste it into Finder or Mail.

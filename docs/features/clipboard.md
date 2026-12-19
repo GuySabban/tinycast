@@ -2,9 +2,9 @@
 
 ## Invariants
 
-- **`clipboardEnabled` ships on, the only feature switch that does.** Absence of the key therefore
-  has to outrank a stored `false` in `AppSettings.init`, and off means fully off: the poller stops,
-  the SQLite file closes, the launcher commands and their shortcuts go, and Tab skips the screen.
+- **Clipboard History defaults to on.** `AppSettings.init` respects a stored `false` for
+  `clipboardEnabled`. Turning it off stops the poller, closes the SQLite file, removes the
+  launcher commands, pauses their shortcuts and makes Tab skip the screen.
   `ClipboardCoordinator.applyEnabled()` is the single place that applies it.
 - **↵, ⌘↵ and ⌃⌘↵ trade places around one setting, and
   `ClipboardDefaultAction.action(for:on:)` is the only place that says which chord runs what.**
@@ -25,8 +25,8 @@
 - **Paste Sequentially never promotes, and its walk is frozen at the first press.** `PasteSequence`
   keeps every entry's id, newest first, and resolves each against the live history, so a promotion
   cannot repeat or skip an entry and a deleted one is passed over rather than pasted.
-- **`Model/ClipboardStore.swift` keeps to Foundation plus SQLite3 and no other app source**, so
-  `ClipboardTests` can compile it standalone. It uses `isolated deinit` for its SQLite teardown.
+- **`Model/ClipboardStore.swift` keeps to Foundation plus SQLite3.** Lint guards the model import
+  boundary, and `ClipboardTests` exercises the shipped store. Its SQLite teardown uses `isolated deinit`.
 - **An image capture keeps the generation from its pasteboard poll.** Clear History and store close
   retire it across conversion and file writing; a stale capture inserts nothing and leaves no blob.
 - A database that cannot be opened is deleted and recreated. That is sound because a history is
@@ -80,7 +80,7 @@ fragments over 256 KB are skipped to bound the stall.
 
 `ClipboardManager.fileURLs(on:volatileRoots:)` takes both the pasteboard and the roots as
 parameters, so `PasteboardTests` can drive an `NSPasteboard.withUniqueName()` and its own scratch
-tree: a harness that touched `NSPasteboard.general` would land in the reader's own running Tinycast
+tree: a suite that touched `NSPasteboard.general` would land in the reader's own running Tinycast
 as a genuine copy. `PasteboardFiles` reads each item's own `public.file-url`, so a copied `http` URL stays a link;
 returns nil rather than an empty array, so the text branch runs; caps a batch at
 `maxCapturedFiles`, so a Finder select-all cannot insert ten thousand rows on one tick; and
@@ -280,6 +280,7 @@ panel. ↵ starts a new line as in any editor, so ⌘↵ saves and Esc cancels;
 `DialogAccessory.acceptsLineBreaks` is what hands ↵ to the field. An input method's ↵ always commits
 its marked text, in every dialog.
 
+`ClipboardEditRunner` saves the edit, with the dialog and the HUD injected by `ClipboardCoordinator`.
 `ClipboardStore.updateText(_:of:)` rewrites the row's `text` under the same id, so the `items_au`
 trigger reindexes FTS and nothing else changes. `Paster.copy` then writes it marked and promotes it
 unless pinned, and the palette stays up with the row selected and scrolled into view, so ⌘V pastes
@@ -343,6 +344,9 @@ and CSS4 space-and-slash syntax) and stores **sRGB components**, so every notati
 one source rather than a second parser that can drift from it. An extension's tints and grid
 swatches read the same parser, which is how a colour picker's `oklch()` swatch draws as its colour.
 
+Only six-digit hex colours can omit `#`, including all-numeric values like `123456`.
+Clipboard History shows the same swatch for `FF5733` and `#FF5733` and pastes the original text.
+
 **A colour is rejected rather than approximated**, because a wrong swatch filed under Colors Only
 is worse than none. An HSL channel must carry its `%`, or `hsl(120, 100, 50)` clamps to white.
 Arguments are counted, so `rgb(255,,87,51)` is malformed rather than three good ones with a hole;
@@ -381,8 +385,8 @@ narrow by design: anything past 64 UTF-8 bytes is not a colour, and no named col
 recognised, since a bare English word is prose far more often than CSS; and **a colour is never
 named**: `#D6D6D6` is a swatch and its digits, never _Silver_. `NSColorList` naming was built,
 measured and removed; it knew only the 59 names macOS ships, so most colours read as nothing, and
-CSS's own (`gainsboro`) are in no catalog at all. The card runs **after** the calculator, which
-costs nothing: no colour notation is also an expression.
+CSS's own (`gainsboro`) are in no catalog at all. If a bare hex value also yields a calculator
+result, the launcher shows the calculator result. Prefix the value with `#` to show the colour.
 
 `ColorCard` is built from the calculator card's own parts (`LeadCardColumn` and
 `.leadCard(selected:)`), so a lead card can't change height or hover with its kind. Its swatch is
@@ -425,14 +429,25 @@ visible change.
 
 Paste and Keep Window Open (⌥↵) does not promote any entry. The rows hold still under the
 selection, so ↓ then ⌥↵ pastes a run of entries in order. `Paster.write` therefore only writes the
-pasteboard; `paste` and `copy` promote after it, and `pasteInPlace` does not.
+pasteboard. Regular paste, plain-text paste and copy promote the entry.
+
+When the palette covers a Tinycast editor, `Paster.pasteContents` calls that editor's native
+Paste action directly. The editor must still be editable and first responder in its visible
+window. The app behind a floating note never receives that paste.
+
+For an external app, Return activates the recorded app and posts ⌘V only if it has focus.
+Clipboard items, plain text, emoji and files use the same 80 ms delay. Extension files keep their
+350 ms delay. With no valid target the item stays on the clipboard for manual paste. A newer copy
+cancels a pending post. The in-place shortcut keeps the palette open and skips activation and the
+foreground check. Both paths check the app's permission and Secure Input before activation or
+dispatch. The delayed check never prompts. Only the captured process receives the key pair.
 
 The ten palette slots shared with launcher favorites address this visible Pinned block too. A slot
 uses the current query and type filter, so its first entry is the first visible pin; a missing slot is
 a no-op. They are fixed to the physical number row, with ⌘1…⌘9 then ⌘0 as their labels.
 
 `load` reads every pinned row plus the newest 1000 unpinned ones as two indexed branches over a
-partial index on `pinned_at` (`Tests/ClipboardTests.swift` covers the shape). The single
+partial index on `pinned_at` (`ClipboardTests` covers the shape). The single
 `pinned_at IS NOT NULL OR rowid >= ?` form reads better but cannot be driven from an index while
 holding row order, so it scans the whole table: ~12ms against ~1ms at 200k rows, on the main actor
 at launch.
@@ -443,8 +458,8 @@ A file copied in Finder is recorded as a reference, never as a copy: Tinycast wr
 disk for it, and the row's path points at the original wherever it lies. That is the whole reason
 `imagePath` stays nil for a `.file` row: `owns()` is the one ownership rule, and a path it never
 sees can never be deleted by `deleteBlob` or a retention cut. `ClipboardTests`'s
-`referencedFilesOutliveTheirRows` is the case that pins it, across `remove`, a retention cut and
-Clear History alike.
+`droppingReferencedFileRowsNeverDeletesTheFile` is the case that pins it, across `remove`, a
+retention cut and Clear History alike.
 
 **Pasting writes two flavours.** `public.file-url` so Finder, Mail and anything file-taking receive
 the _file_, and `.string` carrying the **path**, deliberately not Finder's own choice of the name,
@@ -484,6 +499,15 @@ its maximum is a token.
 blob, a file already gone at export time is counted missing, and a restore drops a row whose path
 does not exist on this Mac, the same thing the Raycast import already does for an image path.
 Carrying file bytes would make a backup unbounded and defeat the point of referencing in place.
+
+## Quick Look
+
+⌘Y, or its ⌘K row, opens an image or a referenced file in the system's Quick Look panel.
+`ClipboardItem.offersQuickLook` is the one eligibility answer, from the path's extension through the same
+`QuickLookPolicy` as File Search. A text entry has no file, so it never offers it. The panel and its
+keyboard rules are [File Search's](file-search.md#quick-look). A captured image is titled **Image**,
+because its blob is named by UUID. A vanished file or image raises the HUD every action on that row uses,
+and deleting an entry closes the panel.
 
 ## Dragging out
 
@@ -533,9 +557,15 @@ session begins.
 ## Paste Sequentially
 
 A command, so it is bound in Settings ▸ Clipboard like any other. Each press pastes the next older
-entry (text, image or file) into `PaletteCoordinator.targetApp` through `Paster.pasteInPlace`:
-⌘V goes to that app's pid, and nothing is activated or promoted. An image or file gone from disk
-writes nothing, so the same press moves on to the next entry.
+entry (text, image or file) into `PaletteCoordinator.pasteTarget` without activating another
+app or promoting the entry. An image or file gone from disk writes nothing, so the same press
+moves on to the next entry. The walk records the write before delivery because a Tinycast
+editor can accept or reject the paste synchronously.
+
+Before sending ⌘V, Tinycast checks the pasteboard change count and the original running app.
+A newer copy cancels the pending post. If Tinycast cannot send the key pair, the staged entry
+remains available for manual paste and the next press retries that entry. The retry only applies
+to the matching pasteboard write. Posting both events cannot confirm that the app inserted the item.
 
 **A press drains the poller before it writes**, through `prepareForTinycastPasteboardMutation`. A
 copy made inside the 0.5s poll interval would otherwise be overwritten unrecorded, and the walk
@@ -548,6 +578,6 @@ same; either starts the walk over from the newest entry. Past the oldest entry a
 any other Tinycast paste.
 
 **A press within `PasteSequence.settleInterval` (0.25s) of the last paste is dropped, not queued.**
-`pasteInPlace` writes the pasteboard at once and posts ⌘V 50ms later, and the target reads the
-pasteboard only when it handles that ⌘V. A press inside that gap would swap the pasteboard first:
-one entry pasted twice, another skipped. A queue would replay a held shortcut as a burst.
+For an external app, Tinycast writes the pasteboard at once and posts ⌘V 50ms later. The app
+reads the pasteboard when it handles ⌘V. A second press inside that gap could paste one entry
+twice and skip another. A queue would replay a held shortcut as a burst.

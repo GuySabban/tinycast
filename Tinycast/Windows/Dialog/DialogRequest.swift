@@ -38,7 +38,7 @@ extension DialogRequest {
     /// Details are read-only, so ↵'s button still takes first focus.
     var hasControl: Bool {
         switch accessory {
-        case nil, .details: false
+        case nil, .details, .raycastBackup: false
         default: true
         }
     }
@@ -46,6 +46,7 @@ extension DialogRequest {
 
 /// A dialog carries at most one control, so the cases are exclusive by construction.
 enum DialogAccessory {
+    case raycastBackup(screenHeight: CGFloat)
     case volume(VolumeState)
     case snippetArguments(SnippetArgumentsState)
     case clipboardText(ClipboardEditState)

@@ -14,6 +14,11 @@ under its MIT licence; [NOTICE.md](../../NOTICE.md) lists the adapted files.
 
 ## Invariants
 
+- A room can arrange the windows it can read. If a member refuses access or fails to list its
+  windows, the room skips parking and hiding. An unavailable app outside the room also stays
+  untouched. A blocked restore keeps the saved frame and the still-hidden running app for the
+  next restore. Removing an unavailable app in the picker lets you save the remaining members.
+
 - **A window's way back is on disk before it moves.** `RoomParkingLedger.record` writes
   synchronously and returns false when the write fails, and then the window is not parked. An
   entry is forgotten only once its window is confirmed back (mostly inside its room spot, or
@@ -28,7 +33,7 @@ under its MIT licence; [NOTICE.md](../../NOTICE.md) lists the adapted files.
   but no window parks. This reverses [Navigation](navigation.md#recency-without-a-private-symbol)'s
   call for rooms only, because a ledger entry must outlive every `AXUIElement`.
 - **`RoomPlan` decides everything before the first write, and is pure.** Matching, frames, what
-  parks and which apps stay visible come out of one call the harness pins; `RoomRunner` only
+  parks and which apps stay visible come out of one call `WindowRoomTests` pins; `RoomRunner` only
   carries the plan out.
 - **A layout that no longer fits falls back to Auto** instead of overlapping or leaving the screen:
   a stored Focus, Columns or Grid is re-checked with `fits` on every enter, `.custom` needs every
@@ -40,8 +45,8 @@ under its MIT licence; [NOTICE.md](../../NOTICE.md) lists the adapted files.
   every restore: two passes at once would each hide what the other just showed.
 - **The runner never touches `WindowActionMemory`**, exactly as layouts do not.
 - **`Model/` stays Foundation + CoreGraphics.** Screens arrive as `WindowLayoutScreen`, windows as
-  handle-based `RoomLiveWindow`s, minimum sizes as a dictionary; `WindowRoomTests` compiles the
-  shipped files.
+  handle-based `RoomLiveWindow`s, minimum sizes as a dictionary, so `WindowRoomTests` drives them
+  without a display.
 
 ## Layout
 
@@ -185,12 +190,12 @@ instead, so one enter never shows both.
 
 ## Testing
 
-`Tests/WindowRoomTests.swift` covers the engine (every layout on laptop and monitor fixtures,
+`WindowRoomTests` covers the engine (every layout on laptop and monitor fixtures,
 minimum sizes, Auto's choice, Stack's peeks, a sampled sweep that a fitting layout never overlaps
 or leaves the canvas), gap 0 and gapped tiling, absurd and non-finite gaps, the grid and its hole
 filling, arrangement reading and learning, window matching, parking corners and ways back, the
 plan's placements, parks and fallbacks, Tab's choices, the record's Codable, going back to the
-previous room, and all three stores with a scratch suite and a temporary
+previous room, and all three stores on scratch defaults and a scratch
 directory.
 
 `RoomWindowSweep`, `RoomRunner` and the preview need the manual sweep in

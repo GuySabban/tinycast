@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @MainActor
 final class AppSettings {
@@ -8,6 +8,11 @@ final class AppSettings {
 enum Permissions {
     static func isAccessibilityTrusted() -> Bool { false }
     static func ensureAccessibility() -> Bool { false }
+    static func canControl(_ app: NSRunningApplication, prompt: Bool) -> Bool { false }
+}
+
+extension LauncherWidget {
+    var symbol: String { "" }
 }
 
 @MainActor private var failures = 0

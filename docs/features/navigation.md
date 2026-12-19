@@ -21,14 +21,12 @@ launcher and a still-recorded shortcut for any does nothing.
   anew (`WindowSwitchCoordinator.load()`, through `PaletteCoordinator.onScreenOpening`), and a
   screen restored inside the Pop to Root window lists today's windows, not an empty snapshot.
 - **Nothing in `Model/` knows what a window is.** `WindowSwitchEntry` takes `appRank` as a number
-  someone else measured, so `WindowSwitchOrder` and `WindowSwitchQuery` stay Foundation-only and the
-  harness compiles the shipped sources.
+  someone else measured, so `WindowSwitchOrder` and `WindowSwitchQuery` stay Foundation-only.
 - **The order is total.** `(isMinimized, appRank, appName, handle)`, so a sweep that enumerated apps
   in a different order sorts identically, and minimized windows are always one run at the end rather
   than interleaved.
-- **Accessibility is gated twice**, on open and again on activate: a grant revoked while the palette
-  is open must not reach `AXUIElementPerformAction`. The open gate sits in both `show()` and
-  `load()`, because a restore reaches `load()` alone.
+- **Window enumeration checks each app silently.** Only an explicit open can request access.
+  Row actions recheck the same running app before minimizing, hiding, quitting or switching to it.
 - **Activation hides with `restoreFocus: false`.** Restoring focus reactivates the displaced app,
   which races the raise and can land on the wrong window (the same reason a Space command does it).
 - **`AXWindowAccess` stays the one AX window layer.** `minimize`, `unminimize` and `focus` live
@@ -81,8 +79,8 @@ requiring one would hide it.
 **A minimized window changes subrole.** Finder and Transmission report their minimized windows as
 `AXDialog`, not `AXStandardWindow`, and back to `AXStandardWindow` when restored, so a subrole test
 alone drops exactly the rows a switcher exists for. A sheet cannot minimize, so the minimize button
-is what still tells a minimized window from a real dialog. The policy is Foundation-only, so the
-harness covers the rule rather than the attribute reads.
+is what still tells a minimized window from a real dialog. `WindowSwitchTests` exercises the
+Foundation-only policy using fixture attributes.
 
 Each element gets a 0.2 s messaging timeout, the same as the layout inventory and the menu walk, so
 one hung app cannot stall the summon.
@@ -167,13 +165,12 @@ window's app quit between the sweep and the ↵.
 
 ## Testing
 
-`Tests/WindowSwitchTests.swift` covers the pure half: the handle-derived id, the untitled-window
+`WindowSwitchTests` covers the handle-derived id, the untitled-window
 fallback, the name/owner split in the search fields, the MRU order and its totality under a shuffled
 sweep, the minimized run at the end, which windows the sweep offers, ranking, and the 200-row cap
 under both an empty and a matching query.
 
-`WindowZOrder` and `WindowSwitchSweep` are not compiled into the harness and have no automated
-coverage; the AX and `CGWindowList` paths need manual verification, particularly:
+Verify the AX and `CGWindowList` paths in `WindowZOrder` and `WindowSwitchSweep` manually:
 
 1. A minimized window is listed last and ↵ un-minimizes it rather than doing nothing, for Finder
    and Transmission too, whose minimized windows read `AXDialog`.

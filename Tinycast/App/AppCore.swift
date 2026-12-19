@@ -61,6 +61,7 @@ final class AppCore {
     let pinnedEmoji = PinnedEmojiStore()
     let runningApps = RunningAppsMonitor()
     let palette = PaletteState()
+    @ObservationIgnored private(set) lazy var widgets = WidgetCoordinator(core: self)
     let fileIndexer = FileIndexer()
     @ObservationIgnored private(set) lazy var fileSearch = FileSearchSession(index: fileIndexer.index)
     let dictionary = DictionarySession()
@@ -108,8 +109,8 @@ final class AppCore {
                 title: String(localized: "Enable Dictation?"),
                 message: String(
                     localized: """
-                        Tinycast needs microphone access for dictation and Accessibility to paste into \
-                        other apps. Audio is processed on this Mac.
+                        Dictation needs microphone access. To paste into other apps, allow Tinycast \
+                        under “\(Permissions.appControlName)”. Audio is processed on this Mac.
                         """),
                 symbol: "waveform", confirmTitle: String(localized: "Continue"), tone: .neutral,
                 confirmRole: .standard)
@@ -117,12 +118,37 @@ final class AppCore {
         showMessage: { [unowned self] in self.showMessage($0, tone: $1) })
     @ObservationIgnored private(set) lazy var quicklinkCoordinator = QuicklinkCoordinator(
         store: quicklinks, settings: settings,
-        appIndex: appIndex, injector: textInjector, hotKeys: hotKeys, favorites: favorites,
-        visibility: visibility, ranking: launcherRanking, aliases: aliases,
-        windowController: windowController,
-        paletteCoordinator: paletteCoordinator,
+        appIndex: appIndex, hotKeys: hotKeys, favorites: favorites,
+        visibility: visibility, ranking: launcherRanking, aliases: aliases, palette: palette,
         clipboardHistory: { [unowned self] in self.snippetCoordinator.clipboardHistoryForExpansion() },
-        core: self)
+        effects: QuicklinkCoordinator.Effects(
+            isPaletteVisible: { [unowned self] in self.windowController.isVisible },
+            showPalette: { [unowned self] in self.paletteCoordinator.showPalette(mode: $0) },
+            hidePalette: { [unowned self] in self.paletteCoordinator.hidePalette(restoreFocus: $0) },
+            previousTarget: { [unowned self] in self.windowController.previousTarget },
+            captureContext: { [unowned self] in
+                self.textInjector.captureExpansionContext(target: $0, clipboardHistory: $1)
+            },
+            copySelection: { [unowned self] in await self.textInjector.copySelection(from: $0) },
+            handlesDeepLink: { [unowned self] in self.deepLinkCoordinator.handles($0) },
+            openDeepLink: { [unowned self] in self.deepLinkCoordinator.open($0, source: $1) },
+            sendToMainApp: { [unowned self] action in
+                guard let mainApp = self.mainApp else { return false }
+                mainApp.send(action)
+                return true
+            },
+            confirm: { [unowned self] title, message, symbol, confirmTitle, tone, role in
+                await self.confirm(
+                    title: title, message: message, symbol: symbol, confirmTitle: confirmTitle,
+                    tone: tone, confirmRole: role)
+            },
+            showMessage: { [unowned self] in self.showMessage($0, tone: $1) },
+            showNotice: { [unowned self] in
+                await self.showNotice(title: $0, message: $1, symbol: $2, tone: $3)
+            },
+            reportFailure: { [unowned self] in
+                await self.reportFailure(title: $0, message: $1, symbol: $2, recovery: $3)
+            }))
 
     @ObservationIgnored private(set) lazy var paletteCoordinator = PaletteCoordinator(
         palette: palette, settings: settings, appIndex: appIndex,
@@ -137,7 +163,20 @@ final class AppCore {
     @ObservationIgnored private(set) lazy var uninstallCoordinator = UninstallCoordinator(
         session: uninstall, palette: palette, paletteCoordinator: paletteCoordinator,
         appIndex: appIndex, runningApps: runningApps, hotKeys: hotKeys, favorites: favorites,
-        visibility: visibility, ranking: launcherRanking, aliases: aliases, core: self)
+        visibility: visibility, ranking: launcherRanking, aliases: aliases,
+        operation: UninstallOperation(
+            confirm: { [unowned self] title, message in
+                await self.confirm(
+                    title: title, message: message, symbol: "trash",
+                    confirmTitle: String(localized: "Move to Trash"))
+            },
+            quit: AppLauncher.quitAwaitingExit,
+            moveToTrash: UninstallRunner.moveToTrash,
+            showNotice: { [unowned self] title, message in
+                await self.showNotice(title: title, message: message, symbol: "trash", tone: .danger)
+            },
+            showMessage: { [unowned self] in self.showMessage($0) }),
+        core: self)
     @ObservationIgnored private(set) lazy var extensionCoordinator = ExtensionCoordinator(
         extensions: extensions, palette: palette, paletteCoordinator: paletteCoordinator,
         settingsCoordinator: settingsCoordinator, settings: settings, core: self)
@@ -209,8 +248,8 @@ final class AppCore {
         appIndex: appIndex, palette: palette, windowController: windowController,
         paletteCoordinator: paletteCoordinator, core: self)
     @ObservationIgnored private(set) lazy var emojiCoordinator = EmojiCoordinator(
-        frequentEmoji: frequentEmoji, settings: settings, windowController: windowController,
-        paletteCoordinator: paletteCoordinator)
+        index: emojiIndex, frequentEmoji: frequentEmoji, settings: settings, appIndex: appIndex,
+        palette: palette, paletteCoordinator: paletteCoordinator)
     @ObservationIgnored private(set) lazy var calculatorCoordinator = CalculatorCoordinator(
         calcHistory: calcHistory, paletteCoordinator: paletteCoordinator, core: self)
     @ObservationIgnored private(set) lazy var calendarCoordinator = CalendarCoordinator(
@@ -310,7 +349,7 @@ final class AppCore {
             LookCoordinator.currentContext(targetApp: self.paletteCoordinator.targetApp)
         },
         toolHandlers: LookToolServer.Handlers(
-            copyText: Paster.copyPlainText,
+            copyText: { Paster.copyPlainText($0) },
             canDraftCalendarEvent: { [unowned self] in self.calendarCoordinator.canDraftEvent() },
             confirmOpenURL: { [unowned self] url in
                 await self.confirm(
@@ -470,7 +509,7 @@ final class AppCore {
             }
             updateCoordinator.applyEnabled()
             calendarCoordinator.applyEnabled()
-            Task { await emojiIndex.load(languages: SystemLanguages.preferred) }
+            emojiCoordinator.applyEnabled()
             currencyRates.start()
             packageInstallCoordinator.applyEnabled()
             lookCoordinator.bind(to: palette)
@@ -792,6 +831,7 @@ final class AppCore {
         settingsFile?.flush()
         cloudSyncCoordinator.flush()
         clipboardTextIndexer?.stop()
+        emojiIndex.stop()
         // Caps Lock first: its remap is the one teardown that outlives the process.
         hyperKey.prepareForTermination()
         windowLayoutCoordinator.prepareForTermination()
@@ -920,6 +960,7 @@ final class AppCore {
             { _ = $0.clipboardEnabled }, reproject: { $0.clipboardCoordinator.applyEnabled() })
         track(
             { _ = $0.clipboardTextSearchEnabled }, reproject: { $0.applyClipboardTextSearch() })
+        track({ _ = $0.emojiEnabled }, reproject: { $0.emojiCoordinator.applyEnabled() })
         track({ _ = $0.fileSearchEnabled }, reproject: { $0.fileSearchCoordinator.applyEnabled() })
         track(
             { _ = $0.fileSearchShowInLauncher },
@@ -937,6 +978,10 @@ final class AppCore {
         track({ _ = $0.aiEnabled }, reproject: { $0.aiChatCoordinator.applyEnabled() })
         track({ _ = $0.aiEnabled }, reproject: { $0.planUsageCoordinator.applyEnabled() })
         track({ _ = $0.aiEnabled }, reproject: { $0.lookCoordinator.applyEnabled() })
+        track({ _ = $0.widgetLayout }) { core in
+            core.widgets.layoutChanged()
+            core.planUsageCoordinator.applyEnabled()
+        }
         track(
             aiSettings, { _ = $0.usageMenuBarEnabled },
             reproject: { $0.planUsageCoordinator.applyEnabled() })
@@ -1159,7 +1204,8 @@ final class AppCore {
     private func makeSettingsBindings() -> SettingsBindingSet {
         let shortcuts = HotKeySettingsFile(hotKeys: hotKeys)
         let launcher = LauncherSettingsFile(
-            appIndex: appIndex, aliases: aliases, visibility: visibility, shortcuts: shortcuts)
+            installedEntries: { [appIndex] in appIndex.apps }, aliases: aliases, visibility: visibility,
+            shortcuts: shortcuts)
         let bindings = SettingsFileSchema.bindings(
             settings: settings, ai: aiSettings, quickActions: quickActionSettings,
             shortcuts: shortcuts, launcher: launcher,
@@ -1189,6 +1235,20 @@ final class AppCore {
     var canInterruptUser: Bool { UpdateReadiness.evaluate(currentActivity) == nil }
 
     // MARK: - Dialogs, routed here so `dialogs` stays the single owner
+
+    func showRaycastBackupNotice() {
+        Task {
+            await RaycastBackupNotice.show(
+                enabled: settings.extensionsEnabled, defaults: .standard, present: dialogs.present
+            ) {
+                if ProcessRole.current == .main, paletteCoordinator.isVisible {
+                    paletteCoordinator.hidePalette(restoreFocus: false)
+                }
+                settingsCoordinator.showSettings(
+                    tab: .extensions, revealing: RaycastBackupNotice.Guide.target)
+            }
+        }
+    }
 
     func showNotice(title: String, message: String, symbol: String, tone: DialogTone) async {
         await dialogs.notice(title: title, message: message, symbol: symbol, tone: tone)

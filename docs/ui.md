@@ -57,10 +57,13 @@ These are the things that quietly break the look if changed. Preserve them unles
   keep running, because they report work rather than move between states.
 - **A dialog has three independent axes; never let one infer another.** The **icon** (`DialogRequest.symbol`, required) is always the _subject's_ own glyph: a command being confirmed uses its `SystemAction.sfSymbol`, so the Restart dialog shows the same icon as the Restart row. Tone never picks an icon. The **tone** (`DialogTone`: `.neutral` / `.success` / `.danger`) tints only that glyph. The **button** takes its color from `DialogAction.Role` (`.standard` white / `.destructive` red / `.cancel` secondary), so a red-glyph security warning can still carry a plain white button, as "Import executable commands?" does.
 - **Resolve every glyph through `SymbolImage`, not `Image(systemName:)`.** Some catalog symbols are bundled assets in `Assets.xcassets` (`toggleBluetooth`), and `Image(systemName:)` silently renders nothing for those.
-- **↵ runs the primary action, Escape cancels, and Cancel always renders leading** (the left button), matching macOS convention. A button never prints its key cap; a deliberate hover reveals its outlined `KeyCapChip` in a `Tooltip`.
+- **↵ runs the primary action, Escape cancels, and Cancel always renders leading** (the left button), matching macOS convention. A button’s native help tag reveals its keyboard shortcut on hover.
   Native launcher forms save with **⌘↵**; a textarea keeps Return for line breaks.
-- **In the palette, a hover label is Tinycast's `tooltip`, never `.help()`**: an AppKit tooltip never appears while the app sits inactive behind the non-activating panel. A Settings window activates the app, so `.help()` shows there and stays the label to use. The tooltip hangs above its control by default; a control in the palette header passes `edge: .bottom`, since above it is off the window, and a label may run to several lines: the chat's attachment pill lists every staged name.
-  Native form controls opt into `dismissOnPress` to hide the label until the next hover.
+- **Use SwiftUI’s `.help` on the control itself.** The same string supplies the macOS help tag
+  and accessibility hint. AppKit handles placement, wrapping and dismissal outside the view tree.
+  Set `allowsToolTipsWhenApplicationIsInactive` during setup on nonactivating panels that need
+  help tags. The palette, Notes, dialogs and Camera opt in so hovering works while another app
+  is active. Keep labels short and update them with the action, such as Play or Pause.
 - **A transient readout is a HUD, not a dialog.** `VolumeHUDController`'s box is volume and mute only, since that one needs an actual level and number; the room just entered is `RoomHUDController`'s pill, which names its subject; every other success or info confirmation goes through `MessageHUDController`'s pill, whose leading glyph _is_ its `DialogTone`. The message pill has no subject to name, so the icon rule above does not apply to it, and that mapping stays file-scoped so nothing can reach for it when building a `DialogRequest`. A new HUD means a new controller, not a second shape bolted onto an existing one.
 - **Glass is for floating controls, with dialogs as the deliberate modal exception.** The action capsule, menu circle and `PopoverMenu` use it inside the palette; dialogs apply one system `.glassEffect(.regular)` to their root surface. Dialog buttons stay matte so their roles remain legible. Every HUD keeps the lighter `panelScrim` → `GlassEffectView()` → `clipShape` recipe.
 
@@ -337,14 +340,11 @@ around a `noteGlyph` frame, so the capsule is 36 points wide collapsed and 397 e
 gives way from 524 points down. Collapsing and expanding grows the buttons out of the round button on
 `MenuMotion.chevronAnimation`, wrapped in an explicit `withAnimation` in the coordinator because the
 chord changes that state outside any view's transaction, and skips the animation under Reduce Motion. The band takes only the width it is offered, so the bar can never widen the note; past that,
-only the capsule's leading end clips. Lit buttons
-use `BarButton.isSelected`; hovering shows a `Tooltip` with the name and shortcut, because an AppKit
-tooltip does not appear while the app is inactive behind this non-activating panel. The glass is a
-`background`, never a wrapper, and nothing clips the row, because either one swallows that tooltip. The
-round button aligns its tooltip trailing and the heading button leading, so neither runs past the
-window edge. The heading menu is a borderless child window like the switcher, `noteHeadingMenu` in
-size, hung off the heading button's own reported frame and `xs` above it, drawn with
-`PopoverMenuRow`'s metrics on `menuPanel` glass.
+only the capsule's leading end clips. Lit buttons use `BarButton.isSelected`. Hovering shows the name
+and shortcut in a native help tag. The heading button suppresses its help while the menu is open.
+The heading menu is a borderless child window like the switcher, `noteHeadingMenu` in size, hung
+`xs` above the heading button's reported frame and drawn with `PopoverMenuRow`'s metrics on
+`menuPanel` glass.
 
 The switcher is its own glass panel over the editor, sized to its list up to a 240-point ceiling and
 never resizing the note window. Its plain search field and
@@ -430,14 +430,14 @@ Source: `DesignSystem/IconTile.swift`, `DesignSystem/IconTint.swift`, `Theme.Ico
 first icons, previewed with this guide, are in the **Tinycast Icon Pack** artifact
 (https://claude.ai/artifact/9jWyGYLNGDFPQHiNb3s3KB); the code, not the artifact, is the full list.
 
-Every launcher entry drawn from a symbol is an `IconTile`: a white SF Symbol on its tint's gradient,
-the way System Settings draws its sidebar. The Settings sidebar uses the same tile.
+The main launcher list, Settings and widgets use `IconTile` for styled symbol icons. Dedicated
+feature lists use the same plain symbols as Clipboard History.
 
 - **Tile.** The app icon's own outline (`IconCache.appIconCornerRatio`, a continuous corner at 26% of
   the side, measured off the system's icons), with a top-to-bottom gradient and a faint white edge
   light along the top. No shadow, border or glass. It fills its frame; in a row of apps it takes
   `extent: IconCache.appIconBody`, an app icon's 824-of-1024 body, so the two are the same size. The
-  plain symbol tile `IconCache` still draws (clipboard content, fallbacks) uses the same outline and body.
+  plain symbol tile drawn by `IconCache` uses the same outline and body.
 - **Glyph.** Semibold, `.rounded` design, white, one tone. The `.fill` variant whenever one exists,
   scaled so its longer side is 60% of the tile. The tile pins `.light`, so a glyph that swaps in Dark
   (`face.smiling.inverse`) keeps one look.
@@ -459,11 +459,13 @@ the way System Settings draws its sidebar. The Settings sidebar uses the same ti
   switches are exhaustive, so a new case fails the build until it has both.
 - **User-made entries** keep the symbol the user picked and take their feature tab's tint:
   `SettingsTab.quicklinks.tint` for a quicklink, `.windowManagement` for window commands, layouts and
-  rooms, `.extensions` for an extension's icon override. There is no colour to choose. Each feature's
-  own list (Quicklinks, Custom Commands, Snippets, Rooms, Calculator History, chat history) draws the
-  same tile. `AppEntry.iconSource` turns either kind into `EntryIcon.tile`.
-- **Not in the pack.** Clipboard rows keep the plain tile, since their glyph names the content's type.
-  Menus, icon pickers, dialogs, HUDs, the compact bar and menu-bar items draw the symbol with no tile.
+  rooms, `.extensions` for an extension's icon override. There is no colour to choose.
+  `AppEntry.iconSource` turns either kind into `EntryIcon.tile` for the launcher.
+- **Feature lists.** Chat History, Calculator History, Quicklinks, Custom Commands, Snippets and
+  Switch Room use `ResultRowSymbol`. It draws the same plain `IconCache.symbolIcon` as Clipboard
+  History and preserves the symbol chosen for each item. Inline argument icons match the list
+  they belong to. Menus, icon pickers, dialogs, HUDs, the compact bar and menu-bar items draw
+  the symbol with no tile.
 - **Settings list rows** draw a tile through `SettingsSymbolTile`: `.row` at an app icon's body size
   so it matches the app icons in other lists, `.feature` at a feature switch's size for a row with a
   subtitle. A Settings list of user-made items, window commands or quick actions draws the same
@@ -494,12 +496,12 @@ All lists share one row grammar so launcher and clipboard look identical:
 
 - `HStack(spacing: lg)`: leading 26pt icon/thumbnail, title (`.body`, `lineLimit(1)`), optional trailing keycaps/kind label, `Spacer`. Insets: `.horizontal md`, `.vertical sm`.
 - **The palette result slot is always `Theme.Size.resultRowIcon`, whatever fills it.** A glyph smaller than an app icon (the uninstall list's 16pt checkbox) is centred _inside_ that 26pt slot rather than sizing the slot to itself. Every list then starts its title at the same x, so switching palette modes doesn't jog the column sideways. The slot doubles as the hit target. A Settings list keeps its own 25pt `SettingsListMetrics.iconSize`, whose icon body matches a sidebar tile.
-- Clipboard thumbnails use `IconCache.appIconExtent` within that slot. A symbol entry draws its [icon pack](#icon-pack) tile at an app icon's body size.
+- Clipboard thumbnails use `IconCache.appIconExtent` within that slot. Both plain and styled [symbol tiles](#icon-pack) draw at an app icon's body size.
 - Background is a `RoundedRectangle(row, .continuous)` filled by `fill`: **selection → hover → clear**, in that precedence. This `fill` computed property is copy-identical across `AppRow`, `ClipboardRow` and `UninstallRow`; keep them in sync. The launcher's lead cards don't restate it: `.leadCard(selected:)` (`Features/Launcher/UI/LeadCard.swift`) owns their fill and hover, so a card can't answer a selection differently from its siblings.
 - **Hover state lives on the row**, not the list, so a mouse sweep repaints only the rows entering/leaving (a list-level hover rebuilds every row per move; don't do that).
-- **Hover is armed by pointer movement, not by the pointer's position** (`armedHover`, `Palette/HoverArming.swift`). A palette shown under a resting pointer lights nothing, and keys or a scroll drop the highlight until the pointer moves clear of the slop radius around where it stood; a row must never light up because it _slid under_ a still pointer. Two measured facts the rule rests on: SwiftUI fires hover phases for rows arriving under a stationary pointer, but **not** for a lit row that merely shifts, so `PaletteState.hoverDisarmToken` clears what is already lit; and a wheel gesture ends with a mouse-moved event carrying no displacement, so _event type is not evidence the pointer moved_. `Tests/PaletteNavigationTests.swift` pins both halves.
+- **Hover is armed by pointer movement, not by the pointer's position** (`armedHover`, `Palette/HoverArming.swift`). A palette shown under a resting pointer lights nothing, and keys or a scroll drop the highlight until the pointer moves clear of the slop radius around where it stood; a row must never light up because it _slid under_ a still pointer. Two measured facts the rule rests on: SwiftUI fires hover phases for rows arriving under a stationary pointer, but **not** for a lit row that merely shifts, so `PaletteState.hoverDisarmToken` clears what is already lit; and a wheel gesture ends with a mouse-moved event carrying no displacement, so _event type is not evidence the pointer moved_. `PaletteNavigationTests` pins both halves.
 - **Scroll moves only on keyboard nav/reset**, driven by a `ScrollIntent` (`DesignSystem/Scrolling/ScrollIntent.swift`); mouse selection targets a visible row and never yanks scroll. `.top` scrolls to the origin anchor that `scrollOriginAnchor()` installs: a zero-height overlay applied to the scrolled content _after_ its padding, so it marks offset 0 without joining the layout and the restored origin is exact (targeting the first row instead leaves the top padding hidden under the header); it is restated when the header's inset settles after mount, which moves the resting offset. A `.follow` that lands on flat index 0 restores the origin instead, so that row's section header comes back into view. A reset lands on the screen's `landingSelection` through `RootPaletteView.land()`: row 0 takes `.top`; a later row takes `.center`, which brings a row the lazy stack has not built in by id, centres it once its frame is measured and then lets go (restated, like `.top`, when the inset settles). One intent state serves every mode; they never coexist.
-- **`.follow` is an invariant, not a command** (`scrollFollowsSelection`, `DesignSystem/Scrolling/`). Each list marks its selected row with `selectionFrame(_:)`, and the modifier keeps that row inside the band between the floating bars, re-checking as the geometry and the row's frame settle, then **stops watching the moment the row is inside**. That self-release is what keeps it safe: once a keystroke has landed nothing is observing, so a wheel scroll (or a scrollbar-thumb drag, which `onScrollPhaseChange` cannot see at all) is never pulled back. Two measured facts it rests on: `frame(in: .scrollView)` reports the _inset-excluded_ space, so the band is simply `0…containerSize.height`; and SwiftUI's minimal scroll-to-visible counts the strip behind the bottom bar as visible while its _destination_ math respects the insets. Hence the split: Tinycast decides **whether** to scroll (`SelectionReveal`, pure, pinned by `Tests/ScrollRevealTests.swift`) and SwiftUI performs the move with an explicit `.top`/`.bottom` anchor. Scroll far by hand and the lazy stack drops the selected row, so there is no frame to measure at all: the fallback brings it back by id and the invariant, still standing, re-checks the moment it reports, which is why arrowing after a long mouse scroll lands the selection on screen rather than moving it out of sight. A one-shot `scrollTo` here left the highlight stranded under the pill whenever the target row's layout was not yet known, with nothing looking again until the next key press. **The id passed to `scrollFollowsSelection` must be the lazy container's own `ForEach` identity**: an `.id()` applied inside a row registers only once that row has been realized, which is exactly when scrolling to it is unnecessary, and the fallback that brings a dropped row back by id then has nothing to aim at.
+- **`.follow` is an invariant, not a command** (`scrollFollowsSelection`, `DesignSystem/Scrolling/`). Each list marks its selected row with `selectionFrame(_:)`, and the modifier keeps that row inside the band between the floating bars, re-checking as the geometry and the row's frame settle, then **stops watching the moment the row is inside**. That self-release is what keeps it safe: once a keystroke has landed nothing is observing, so a wheel scroll (or a scrollbar-thumb drag, which `onScrollPhaseChange` cannot see at all) is never pulled back. Two measured facts it rests on: `frame(in: .scrollView)` reports the _inset-excluded_ space, so the band is simply `0…containerSize.height`; and SwiftUI's minimal scroll-to-visible counts the strip behind the bottom bar as visible while its _destination_ math respects the insets. Hence the split: Tinycast decides **whether** to scroll (`SelectionReveal`, pure, pinned by `ScrollRevealTests`) and SwiftUI performs the move with an explicit `.top`/`.bottom` anchor. Scroll far by hand and the lazy stack drops the selected row, so there is no frame to measure at all: the fallback brings it back by id and the invariant, still standing, re-checks the moment it reports, which is why arrowing after a long mouse scroll lands the selection on screen rather than moving it out of sight. A one-shot `scrollTo` here left the highlight stranded under the pill whenever the target row's layout was not yet known, with nothing looking again until the next key press. **The id passed to `scrollFollowsSelection` must be the lazy container's own `ForEach` identity**: an `.id()` applied inside a row registers only once that row has been realized, which is exactly when scrolling to it is unnecessary, and the fallback that brings a dropped row back by id then has nothing to aim at.
 - **Keycaps** use `KeyCapChip`: `.outline` (white-0.20 border) for hotkey hints on rows, `.filled` (white-0.10 fill) for footer shortcuts.
 
 ### Section headers
@@ -594,10 +596,9 @@ alike.
   callout face; semantic roles change colour, never weight. `dialogButtonHeight 34` is shared by the
   actions and dialog text fields. The fields use the non-pill `row 10` radius.
 - **Keys.** `DialogPanel.sendEvent` intercepts Esc and ↵ directly instead of relying on SwiftUI
-  `onKeyPress`, so the keys work without anything inside the dialog holding focus. Buttons don't
-  print a key cap; after `tooltipDelay` of deliberate hover, `.tooltip(keyCaps:)` fades in the shared
-  `Tooltip` tile holding one outlined `KeyCapChip` per key the panel actually handles (`↵`, `esc`,
-  or `⌘` `↵`). Only those keys are ever advertised, so a shown cap cannot drift from dialog behavior.
+  `onKeyPress`, so the keys work without anything inside the dialog holding focus. Each button’s
+  native help tag shows the shortcut the panel handles for it
+  (`↵`, `esc` or `⌘↵`). Actions without a shortcut have no help tag.
   **↵ runs the dialog's primary action; Escape cancels**, on every dialog including destructive ones.
   Arrow keys walk the volume slider along the same 5% grid the volume commands use (`DialogPanel`
   reports `.increment` / `.decrement` and `DialogController` applies `VolumeLevel.stepped`, so the
@@ -802,8 +803,7 @@ system-drawn and a pane reads exactly as macOS System Settings does.
 - **A pane scans as section → setting → control, so its words are rationed.** A subtitle is a short
   phrase, and only where the title leaves out a consequence or a limit ("Shortcuts still work when
   hidden."); a footer carries a caveat, such as privacy or cost, never a restatement of its header. A
-  fact every list would repeat lives once, in a tooltip: `launcherVisibilityHelp()` on each launcher
-  checkbox.
+  launcher item’s visibility checkbox uses the native **Show in search** help tag on hover.
 - **Settings is one SwiftUI `NavigationSplitView`** (`SettingsRootView`), hosted with
   `sceneBridgingOptions = [.toolbars, .title]` so its toolbar, title and search field reach the AppKit
   window. It was an `NSSplitViewController`; in that sidebar every search bar drew a hard scroll edge
@@ -828,7 +828,7 @@ system-drawn and a pane reads exactly as macOS System Settings does.
   **`SettingsTabIcon`** (the sidebar tile reused by feature switches),
   **`SettingsFeatureToggleLabel`** (the icon, title and subtitle of a feature's master switch),
   **`FeatureSwitchSection`** (a feature's master switch plus its launcher-visibility companion),
-  **`SettingsFilterField`** (the filter row above a long list), **`launcherVisibilityHelp()`**, and the
+  **`SettingsFilterField`** (the filter row above a long list), and the
   Settings editor header, fields and surface. `ModalActionButtonStyle.swift` keeps every borderless surface's actions on one
   implementation: dialogs, Settings editors, the camera footers and the Quick Action panel.
 - **A Settings editor borrows the dialog language, not its job.** `SettingsEditorPresenter` hosts the
@@ -861,7 +861,7 @@ system-drawn and a pane reads exactly as macOS System Settings does.
   title and the keywords the title doesn't contain ("caps lock" for Hyper Key).
   Matching reuses `FuzzyMatch` (`Launcher/Model/SearchRelevance.swift`), multi-term like `NoteSearch`:
   every term must hit the title, the breadcrumb or a keyword, a title hit outranks the rest, and a
-  pane outranks its own rows so a bare "clipboard" lands on the pane. `Tests/SettingsHistoryTests.swift`
+  pane outranks its own rows so a bare "clipboard" lands on the pane. `SettingsHistoryTests`
   pins that every pane is covered and that identities are unique; row-level drift is caught in review.
   **Match ranges are deliberately not highlighted**; `FuzzyMatch` returns tier and score only.
 - **`SettingsAnchor` names a section once, so the catalog and the pane cannot disagree.** An entry
@@ -963,12 +963,12 @@ shortcut"), live held keys with their reported side, a pending second modifier t
   so the cell reports the recorder's frame and `LauncherItemsSection` republishes it as the anchor.
 - **`shortcutPopover.width` is load-bearing.** The callout centres on the recorder only while it
   fits either side of it; wider than that and the clamp kicks in and skews the caret.
-  `Tests/CalloutTests.swift` pins this.
+  `CalloutTests` pins this.
 - **One glass shape.** `CalloutShape` (`HotKeys/UI/`) draws body and caret as a single path so `glassEffect`
   lenses them together. The caret is two straight edges meeting at an arc: a rounded-tip triangle,
   not a dome. Stock `.regular` glass, no hand-tuned shadow, as in `PopoverMenu`.
 - **Placement is pure.** `CalloutPlacement` (`HotKeys/UI/`) picks above-vs-below, clamps, and walks the caret;
-  the harness compiles it against the real `Theme` so a retuned token can't outdate the assertions.
+  its suite runs it against the real `Theme` so a retuned token can't outdate the assertions.
 - **`KeyCapChip.Scale`** is `compact` / `standard` / `hero`: three tokenised sizes, no stray frames.
 - `allowsHitTesting(false)`: clicks reach the capture session's mouse monitor; a click on the active
   recorder toggles it off, and a click elsewhere closes it.
@@ -988,7 +988,7 @@ an IME's marked text. See
 
 ## Rules for agents working on the UI
 
-- **Restyle from rendered screenshots, not guessed values.** Compare rendered screenshots over a light desktop. There's no screen-recording from the shell here; verify AppKit rendering with a `swiftc` harness that prints layer state, and let the user do visual sign-off.
+- **Restyle from rendered screenshots, not guessed values.** Compare rendered screenshots over a light desktop. There's no screen-recording from the shell here; verify AppKit rendering with a test that reads layer state, and let the user do visual sign-off.
 - **Don't add behavior that wasn't requested.** A restyle changes appearance, not interaction; keep selection/scroll/dismiss/focus flows exactly as they are unless the task is about them.
 - **New tokens go in `Theme`**, referenced everywhere. No magic numbers in views.
 - **Keep the shared grammar shared.** If you change row insets, the `fill` precedence, section-header style, or keycap style, change it for _all_ lists; divergence is the bug, not the feature.

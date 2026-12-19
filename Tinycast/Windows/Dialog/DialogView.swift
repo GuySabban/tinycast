@@ -37,21 +37,25 @@ struct DialogView: View {
                     DialogSymbol(name: symbol, tone: request.tone)
                 }
 
-                VStack(alignment: .leading, spacing: metrics.spacing.sm) {
-                    Text(request.title)
-                        .font(metrics.typography.panelTitle)
-                    if let message = request.message {
-                        let bodyText = Text(message)
-                            .font(metrics.typography.rowTitle)
-                            .foregroundStyle(Theme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                        if let maxMessageHeight {
-                            ScrollView { bodyText }
-                                .frame(height: maxMessageHeight)
-                        } else {
-                            bodyText
+                if case .raycastBackup(let height) = request.accessory {
+                    RaycastBackupNotice(title: request.title, screenHeight: height)
+                } else {
+                    VStack(alignment: .leading, spacing: metrics.spacing.sm) {
+                        Text(request.title)
+                            .font(metrics.typography.panelTitle)
+                        if let message = request.message {
+                            let bodyText = Text(message)
+                                .font(metrics.typography.rowTitle)
+                                .foregroundStyle(Theme.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                            if let maxMessageHeight {
+                                ScrollView { bodyText }
+                                    .frame(height: maxMessageHeight)
+                            } else {
+                                bodyText
+                            }
                         }
                     }
                 }
@@ -65,7 +69,7 @@ struct DialogView: View {
                 case .details(let caption, let rows):
                     DialogDetailRows(
                         caption: caption, rows: rows, maxHeight: maxMessageHeight, readGate: readGate)
-                case nil: EmptyView()
+                case nil, .raycastBackup: EmptyView()
                 }
             }
             .padding(.horizontal, metrics.spacing.xs)
@@ -109,16 +113,25 @@ struct DialogView: View {
 
     private func actionButtons(singleLine: Bool) -> some View {
         ForEach(visualOrder, id: \.self) { index in
-            DialogButton(
-                action: request.actions[index],
-                isDefault: index == request.defaultIndex,
-                keyCaps: keyCaps(for: index),
-                singleLine: singleLine,
-                onActivate: { onChoose(index) }
-            )
-            .focused($focusedAction, equals: index)
-            .disabled(holdsConfirm(index))
-            .opacity(holdsConfirm(index) ? 0.4 : 1)
+            if case .raycastBackup = request.accessory,
+                index == RaycastBackupNotice.Choice.gotIt.rawValue
+            {
+                RaycastBackupNotice.GotItButton(
+                    title: request.actions[index].title, singleLine: singleLine
+                ) { onChoose(index) }
+                .focused($focusedAction, equals: index)
+            } else {
+                DialogButton(
+                    action: request.actions[index],
+                    isDefault: index == request.defaultIndex,
+                    shortcut: shortcut(for: index),
+                    singleLine: singleLine,
+                    onActivate: { onChoose(index) }
+                )
+                .focused($focusedAction, equals: index)
+                .disabled(holdsConfirm(index))
+                .opacity(holdsConfirm(index) ? 0.4 : 1)
+            }
         }
     }
 
@@ -137,12 +150,11 @@ struct DialogView: View {
     }
 
     /// Only the keys the panel handles are advertised, so a tooltip can't drift.
-    private func keyCaps(for index: Int) -> [String] {
+    private func shortcut(for index: Int) -> String {
         if index == request.defaultIndex {
-            return request.accessory?.acceptsLineBreaks == true ? ["⌘", "↵"] : ["↵"]
+            return request.accessory?.acceptsLineBreaks == true ? "⌘↵" : "↵"
         }
-        if index == request.cancelIndex { return ["esc"] }
-        return []
+        return index == request.cancelIndex ? "esc" : ""
     }
 }
 
@@ -172,7 +184,7 @@ private struct DialogSymbol: View {
 private struct DialogButton: View {
     let action: DialogAction
     let isDefault: Bool
-    let keyCaps: [String]
+    let shortcut: String
     var singleLine = false
     let onActivate: () -> Void
 
@@ -183,7 +195,7 @@ private struct DialogButton: View {
                 .multilineTextAlignment(.center)
         }
         .buttonStyle(.modalAction(role))
-        .tooltip(keyCaps: keyCaps)
+        .help(shortcut)
     }
 
     private var role: ModalActionButtonStyle.Role {

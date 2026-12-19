@@ -6,16 +6,16 @@ between them are both gone, deleted rather than carried, as of **v0.10.5**.
 
 ## Invariants
 
-- **`RaycastDecoder` stays platform-UI-free** so `RaycastTests` compiles it standalone. Which is why the
-  decoder returns the payload's own bytes and `RaycastImportReader`, not the decoder, validates them
-  against `PopToRootTimeout` / `EmojiSkinTone` / `HyperKeyPhysicalKey` / `KeyShortcut`.
+- **`RaycastDecoder` stays platform-UI-free and returns the payload's own bytes.**
+  `RaycastImportReader`, not the decoder, validates them against `PopToRootTimeout` / `EmojiSkinTone` /
+  `HyperKeyPhysicalKey` / `KeyShortcut`.
 - **Recognition is the container signature and nothing else.** `RaycastDecoder.isExport` needs no
   passphrase, so the Backup pane runs it the moment a file is chosen and a wrong passphrase reports a
   wrong passphrase instead of "not a Raycast export".
-- **Never commit a real `.rayconfig` as a fixture.** The harness builds its own.
-- **Every scrypt derive costs seconds in the unoptimized harness.** `RaycastTests` derives once for its
-  fixture and keeps the cases that reach key derivation to the few that need it; anything testing the
-  container's framing is written to fail before it.
+- **Never commit a real `.rayconfig` as a fixture.** `RaycastTests` seals its own in-process.
+- **Every scrypt derive costs about 11 s in the unoptimized Debug suite.** `RaycastTests`' fixture
+  carries its key, derived offline, so only the decrypt and wrong-passphrase cases pay it, in parallel;
+  anything testing the container's framing is written to fail before it.
 - **The payload gunzip cap is a memory bound, not a zip-bomb guard.** AES-GCM has already authenticated
   those bytes. The unauthenticated header stays at 1 MB. A clipboard-heavy export decompresses past
   64 MB, so the payload cap is 512 MB.
@@ -40,11 +40,25 @@ of its **Export Settings & Data** command; it is changed in Raycast → Settings
 ## Mapping
 
 An applications command hides the launched app's path after `::=::` in its id, resolved through
-`Bundle` to a bundle ID, the same resolution the hotkey, favorite and alias mappers all use. Hotkeys
-are `LayoutIndependent` key codes with named modifiers, and always import as a `.combo`: Raycast has no
-double-tap binding. A clipboard record's representations are nested and its timestamps carry fractional
-seconds; only an `image/*` representation whose file still exists becomes an image clip, and the rest
-are counted as missing rather than dropped silently. Quicklinks land through `QuicklinkArchive.merge`,
+`Bundle` to a bundle ID, the same resolution the hotkey, favorite and alias mappers all use. The reader
+accepts single-step global shortcuts with layout-independent macOS key codes and supported modifiers.
+An unknown modifier, a side-specific chord, a local binding or a different gesture skips the entire
+shortcut. Dropping one modifier could capture an unrelated global chord.
+
+The reader matches the built-in command ID and extension ID together. It recognizes Clipboard
+History, Emoji, Notes, File Search, Snippets and matching Window Management actions. For example,
+`c:r:window-management::-::leftHalf` maps to `left-half`. An unknown command stays unassigned.
+The first binding for a target wins. The reader imports Caps Lock and left or right Control,
+Option, Shift and Command for Hyper Key. It applies Include Shift only with a recognized physical
+key. Unsupported keys leave both local choices alone and offer setup in the review.
+
+The Shortcuts selection owns the shortcut warnings too. The import summary reports unsupported
+bindings, unavailable apps, duplicate targets and conflicts. Both onboarding and Settings show
+the same review. Enabling Snippets always goes through the keyword-listening confirmation.
+
+A clipboard record's representations are nested and its timestamps carry fractional seconds.
+Only an `image/*` representation whose file still exists becomes an image clip. The report counts
+missing images. Quicklinks land through `QuicklinkArchive.merge`,
 so they add to the library and never replace it. `{Query}` is rewritten to `{argument}`; an `openWith`
 app path (or a platform id in `openWithPlatforms`) resolves to a bundle ID the same way application
 hotkeys do. Raycast's ULID is discarded; each imported row gets a fresh UUID, as a JSON quicklink
@@ -67,8 +81,8 @@ have their own importer, described in
 those into Tinycast's domain types. That is the same pure-layer / platform-layer split
 `Features/WindowManagement/` uses: the reader needs AppKit, so it lives in `Service/` and is covered by
 the app build. `RaycastClipboardImport` holds the clipboard mapping with an injected clock and file
-existence check; `RaycastTests` compiles it alongside the real `ClipboardStore` to cover pin metadata
-and import-time retention.
+existence check; `RaycastTests` runs it into the real `ClipboardStore` to cover pin metadata and
+import-time retention.
 
 `RaycastImport` is only the data: `Result`, `selecting(_:)` and `RaycastImportOptions`.
 `BackupActions.importRaycast` runs the reader off the main actor.

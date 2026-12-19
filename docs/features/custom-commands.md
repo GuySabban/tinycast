@@ -15,7 +15,7 @@ shortcut again. "Show in launcher" only hides the section; shortcuts keep workin
 ## Invariants
 
 - **`Model/CustomCommand.swift` and `Service/ShellCommandRunner.swift` stay free of AppKit and
-  SwiftUI** (Foundation plus Darwin for `mkstemp`) so `CustomCommandTests` can compile them standalone. That is why the confirmation gate
+  SwiftUI** (Foundation plus Darwin for `mkstemp`) so `CustomCommandTests` reaches them with no app surface. That is why the confirmation gate
   lives in `CustomCommandCoordinator` and not in the runner.
 - A command that runs arbitrary shell is a security surface: the confirmation step cannot be bypassed, and
   an import of executable commands warns before it applies.
@@ -35,7 +35,7 @@ bundle-scoped `UserDefaults`. Each command has a stable UUID. Its launcher entry
 `hotkey.customCommand.<uuid>` plus the `boundCustomCommandIDs` index.
 
 Editing preserves the UUID and therefore its alias, favorite, visibility, and hotkey references. The row's
-**Enabled** checkbox is the only writer of `isEnabled`, so the editor carries its current value through a
+**Enabled** switch is the only writer of `isEnabled`, so the editor carries its current value through a
 save rather than offering a second control for it. Deleting
 goes through `CustomCommandCoordinator`, which unregisters the hotkey and clears those references before removing the
 command. A native backup's Custom Commands category carries both commands and bindings; import warns
@@ -52,9 +52,10 @@ to the flat palette selection while allowing edits to invalidate fuzzy results w
 The command text is deliberately not searchable. Only the user-facing name enters fuzzy matching.
 
 **Search Custom Commands** lists enabled commands on the left and previews their literal script on
-the right, including commands hidden from root search. The rows use the same styled icon tiles as the
-launcher. Below the script, Information shows Run In, output mode, declared positional arguments,
-required confirmation and an assigned shortcut when present. The browser filters names, never script content.
+the right, including commands hidden from root search. The rows and inline fields use the command's
+plain symbol. Root search and Settings use its tinted tile. Below the script, Information shows
+Run In, output mode, declared positional arguments, required confirmation and an assigned shortcut
+when present. The browser filters names, never script content.
 Its header collects the same positional arguments as root search; Return uses the existing run funnel
 and confirmation gates. Run and Edit share their action definitions with the launcher home.
 ⌘E edits, ⌘N creates, and the final destructive action deletes with ⌃X. An empty library or filter
@@ -302,8 +303,8 @@ on grepping stderr, since 127 is equally a plain typo. The command string itself
 
 ### Manual checks
 
-`requiresConfirmation` lives in `AppCore` (AppKit, `@MainActor`) and so is out of reach of the
-Foundation-only harness. Verify by hand:
+`requiresConfirmation` lives in `AppCore` (AppKit, `@MainActor`) and so is out of reach of
+`CustomCommandTests`. Verify by hand:
 
 1. Activating a gated command from the palette hides the palette _before_ the dialog appears.
 2. ↵ at the dialog runs the command; Escape or clicking **Cancel** cancels.
@@ -324,7 +325,7 @@ Foundation-only harness. Verify by hand:
     nothing. A folder holding no script commands says so instead of reporting zero.
 14. Re-importing the same folder says nothing was left to import, rather than reporting zero.
 15. An imported command with arguments asks for them and the script receives them; the `"$@"`
-    forwarding has no harness coverage of the inline fields that fill it.
+    forwarding has no suite coverage of the inline fields that fill it.
 16. Two arguments sharing a name are separate fields; ↵ with a required one empty focuses it.
 17. Create and Edit in the launcher or Settings open the same form with all existing options. Escape
     discards changes and returns to the previous search; saving preserves aliases and hotkeys.
@@ -334,6 +335,8 @@ Foundation-only harness. Verify by hand:
     command as the script preview and actions; Run collects arguments and respects confirmation.
 20. From the browser, ⌘E opens the existing editor and Escape restores the query and row. ⌘N works
     with no matches; ⌃X opens the deletion confirmation, and Cancel leaves the command intact.
+21. With **Load shell environment** on, an alias defined only in `~/.zshrc` runs, and `read -r x`
+    fails at once instead of hanging.
 
 ## Importing Raycast scripts
 

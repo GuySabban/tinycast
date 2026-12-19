@@ -19,7 +19,8 @@ any `.application` entry; it opens the `.uninstall` palette sub-screen scoped to
   throwaway directory there before adding it; _listing_ is not the test. `~/Library/Containers`
   enumerates fine and still refuses the move, while `~/Library/Application Scripts` allows it.
 - **A locked candidate can never enter the checked set.** That invariant lives in `UninstallSelection`'s
-  one intersection, not in the view.
+  one intersection, not in the view. After confirmation the runner rechecks Full Disk Access
+  before attempting protected paths. A newly blocked path appears in the failure report.
 - **Discovery never waits on sizing.** `UninstallScanner.discover` publishes the list; the directory
   walks stream in behind it. Anything that makes the screen wait for a size (a spinner, a completeness
   gate on ↵) puts the slow half back in front of the fast half.
@@ -41,10 +42,11 @@ Same split as `WindowManagement`: a pure half that decides, an impure half that 
 | `Service/UninstallRunner.swift`                      | **Impure.** `trashItem`, and nothing else                                                                                    |
 | `Service/UninstallSession.swift`                     | `@MainActor` lifecycle behind the screen                                                                                     |
 | `UI/UninstallScreen.swift`, `UI/UninstallView.swift` | The palette screen, list, row and actions menu                                                                               |
-| `UI/UninstallCoordinator.swift`                      | The action surface; confirmation lives here, not in the runner                                                               |
+| `UI/UninstallCoordinator.swift`                      | Palette actions and post-uninstall cleanup                                                                                  |
+| `UI/UninstallOperation.swift`                        | Confirms the selected items, waits for the installation to quit, runs the Trash move, and presents the result               |
 
-The first five compile standalone into `Tests/UninstallTests.swift`, so they stay Foundation-only
-and take every environment fact as a parameter. The scanner hands the rules **child names**, never
+`UninstallTests` covers the first five, so they stay Foundation-only and take every environment
+fact as a parameter. The scanner hands the rules **child names**, never
 URLs, which is what makes "no filesystem access in the pure layer" structural rather than a promise.
 
 ## Attribution
@@ -140,7 +142,7 @@ bundle (which is emitted separately).
 it can be wrong in both directions. It exists to gray a row with an honest reason and to skip
 obviously doomed attempts; `UninstallRunner` still reports per-item failure.
 
-Precedence, asserted by the harness:
+Precedence, asserted by `UninstallTests`:
 
 1. `!exists` → `.missing` (dropped from the plan)
 2. `SF_RESTRICTED`/`SF_IMMUTABLE`, or a read-only volume → `.systemProtected`; this is what locks
@@ -190,8 +192,9 @@ which is what makes it usable under the rule that this feature asks for no permi
 no per-user `TCC.db` at all, so a probe of that file alone reads every grant as "no access" and locks
 every gated row; keep the system path. It runs once per scan, not once per candidate, and can only
 under-report (a per-folder grant reads as "no access"), which just leaves a row locked. Settings ›
-Permissions shows the same status and opens the Full Disk Access pane in System Settings; File Search
-keeps its own access section. Granting access is optional for Uninstall and required for File Search.
+Permissions and File Search show the same status. On macOS 27.3 and later, their buttons open
+Privacy & Security, where you select Full Disk Access. Earlier systems open Full Disk Access
+directly. Granting access is optional for Uninstall and required for File Search.
 
 Symlinks are never followed: `lstat`, and no descent when sizing. A symlinked candidate is judged and
 trashed as the link.
@@ -240,9 +243,10 @@ Finder. There is no launcher keybinding for Uninstall; it is a menu action only.
 trade); the two Finder actions hand focus to Finder and so hide the palette. Show Info has no AppKit
 route and drives Finder over Apple events, which raises the system Automation prompt on first use.
 
-`UninstallCoordinator.performUninstall()` is the one funnel, so neither ↵ nor the menu row can skip the
-confirmation. After confirmation it checks the selected copy again and **waits for it to exit** before
-trashing anything: an app still quitting writes its saved state and preferences back behind the trash.
+Both ↵ and the menu row call `UninstallCoordinator.performUninstall()`, which delegates to
+`UninstallOperation`. After confirmation the operation checks the selected copy again and **waits for
+it to exit** before trashing anything. An app still quitting writes its saved state and preferences
+back behind the trash.
 If it hasn't exited within `AppLauncher`'s grace period (a save sheet left standing), nothing is moved.
 The wait checks `NSRunningApplication.isTerminated`, since workspace exit notifications exclude
 background and menu-bar apps. It then trashes, and **only clears the app's hotkey, favorite, visibility
@@ -255,12 +259,15 @@ what stayed behind.
 ## Tests
 
 ```sh
-./Scripts/run-tests.sh UninstallTests
+xcodebuild test -project Tinycast.xcodeproj -scheme Tinycast -destination "platform=macOS,arch=$(uname -m)" \
+    -derivedDataPath build/DerivedData -quiet \
+    -only-testing:TinycastTests/UninstallTests -only-testing:TinycastTests/UninstallCoordinatorTests
 ```
 
-No filesystem, no temp directories: every input is a `String` or a `PathFacts`. `testStreamedSizes`
-covers the half a walk cannot: a landed size never reorders the plan, never disturbs a neighbour's
-pending state and never re-derives the checked set. Beyond the per-rule
-assertions it ends with a cross-identity sweep: for a set of realistic apps × every root × every
+`UninstallCoordinatorTests` records confirmation, quit, and Trash requests and checks the result
+feedback and busy state. `UninstallTests` checks the pure rules using in-memory fixtures. The streamed-size
+tests verify that a landed size preserves the plan's order, neighbouring rows' pending states and
+the checked set. Beyond the per-rule
+checks, a cross-identity sweep runs once per app: for a set of realistic apps × every root × every
 artifact shape, no app's artifacts may ever be attributed to another. That is the one test that
 catches a regression in the matcher as a whole rather than in a single rule.

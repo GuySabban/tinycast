@@ -22,7 +22,7 @@ Read the [Code of Conduct](CODE_OF_CONDUCT.md) too. It covers notifications, spa
 
 ## Setup
 
-- macOS 26+, Xcode 26. Do the one-time signing setup
+- An Apple silicon Mac with macOS 26 or later and Xcode 27. Do the one-time signing setup
   ([`docs/signing.md`](docs/signing.md) §1).
 - `open Tinycast.xcodeproj` → ⌘R. Debug builds are their own channel (`Tinycast Dev.app`).
 - After editing `project.yml`: `xcodegen generate`, commit the result. No SwiftPM.
@@ -37,10 +37,9 @@ Read the [Code of Conduct](CODE_OF_CONDUCT.md) too. It covers notifications, spa
 - **A linked issue marked `approved`.** Put `Closes #<number>` in the PR description. Anyone may
   open the PR, not only the issue's author. Docs-only changes (`*.md`, `docs/`, `website/`) need no
   approved issue.
-- The whole bar in [`docs/testing.md`](docs/testing.md#definition-of-done) passes: harnesses, lint,
-  purity, a clean build. Engine changes come with new cases. There is no CI, so **run
-  `./Scripts/run-tests.sh`, `./Scripts/lint.sh` and a build locally**.
-- Leak-tested and memory-measured. Numbers in the PR.
+- Complete the [local checks](docs/testing.md#definition-of-done) for your change. The test action
+  builds the Debug app. Engine changes come with new cases.
+- Leak-tested and memory-measured when the change can hold memory. Numbers in the PR.
 - You actually used the app, on your path and the ones next to it.
 - Rebased on `main`, squashed into logical commits.
 - Anything in [`docs/`](docs/) your change makes wrong is fixed.
@@ -54,13 +53,18 @@ Read the [Code of Conduct](CODE_OF_CONDUCT.md) too. It covers notifications, spa
 
 ## Pull requests
 
+- Run `git diff --check` against the PR base. Reuse passing checks whose inputs still match.
+  Rerun the checks affected by any edits or rebase.
 - Fill in the [PR template](.github/PULL_REQUEST_TEMPLATE.md): every section, or say why it doesn't
   apply.
 - **Visual change → side-by-side before/after video. Mandatory.** Same window size, same actions.
   An "after"-only clip doesn't count; stills don't substitute.
 - Non-visual → say what you tested.
-- Include the memory numbers, idle and peak.
+- Include the memory numbers, idle and peak, or say why the change does not need them.
 - Flag anything surprising, and any tradeoff you made on purpose.
+- **One change per PR.** An unrelated change goes in its own PR. The one exception: files that
+  `./Scripts/format.sh` changed with no change in behaviour. List them under "Formatting-only
+  changes".
 
 ## Code style
 

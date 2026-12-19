@@ -43,9 +43,9 @@ ranking runs in memory over it, and activating a row re-resolves the live elemen
   bumps `revision`, and a landing walk that does not match it is discarded.
 - **The walk runs off-main, and holds no actor state.** `AXMenuAccess` is a pure `enum` of static
   functions driven by `Task.detached` from `MenuSearchSession`. There is no second actor.
-- **Accessibility is gated twice.** `Permissions.ensureAccessibility()` runs on open _and_ on
-  activate: a grant revoked while the palette is open must not reach `AXUIElementPerformAction`.
-  The open gate sits in both `show()` and `load()`, because a restore reaches `load()` alone.
+- **Menu access belongs to the captured app.** Only an explicit open can request access. A restore
+  checks silently. If access disappears during the walk, its rows are discarded. Activation checks
+  exclusions and access again before bringing the app forward and pressing the item.
 - **An excluded app is refused, never filtered.** `MenuSearchTarget.classify` answers `.excluded`
   from `AppSettings.menuSearchDisabledApps`, before the menu-bar test so an excluded accessory app
   does not read as menu-less, and `load()` starts no walk at all. Filtering a walked snapshot would
@@ -72,9 +72,9 @@ ranking runs in memory over it, and activating a row re-resolves the live elemen
 is checked before the menu-bar test, because Tinycast runs as an accessory and would otherwise read
 as menu-less; `excluded` is checked next, for the same reason.
 
-`MenuSearchSession` takes its walk as an injected `WalkOperation`, `(pid, showsAppleMenu)`, which
-is what lets `Tests/MenuSearchTests.swift` drive publication, supersession and cancellation without
-an AX server.
+`MenuSearchSession` takes an injected `WalkOperation`, `(pid, showsAppleMenu)`. `MenuSearchTests`
+uses it to verify publication and supersession with fixture menus. The suite also checks that a
+cancelled snapshot walk returns a prefix of the full snapshot.
 
 Ranking scores the title and the `File > Export As` display path together, but the path rides as a
 `.owner` field rather than a name one: a hierarchy string is shared by every row beneath it, so

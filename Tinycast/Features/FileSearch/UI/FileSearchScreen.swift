@@ -99,8 +99,7 @@ struct FileSearchScreen: PaletteScreen {
                 text: String(localized: "Full Disk Access required"),
                 detail: String(
                     localized: """
-                        File Search indexes your whole disk. Press ↵ to open Privacy & Security, \
-                        then turn on Tinycast under Full Disk Access.
+                        Press ↵ to open Privacy & Security, then select Tinycast under Full Disk Access.
                         """),
                 systemImage: "lock.shield")
         } else if !indexer.hasIndex, case .building(let items) = indexer.status {
@@ -135,6 +134,13 @@ enum FileSearchActionsMenu {
             favorites
             ?? FavoriteActions(
                 isFavorite: core.favorites.isFavorite(result), toggle: { core.favorites.toggle(result) })
+        let quickLook =
+            QuickLookPolicy.supports(result.url, isDirectory: result.isDirectory)
+            ? [
+                PopoverMenuItem(
+                    title: String(localized: "Quick Look"), systemImage: "eye", shortcut: "⌘Y"
+                ) { coordinator.toggleQuickLook(result) }
+            ] : []
         let items =
             [
                 PopoverMenuItem(
@@ -144,7 +150,8 @@ enum FileSearchActionsMenu {
                 ) { coordinator.open(result) },
                 PopoverMenuItem(
                     title: String(localized: "Show in Finder"), systemImage: "folder", shortcut: "⌘↵"
-                ) { coordinator.showInFinder(result) },
+                ) { coordinator.showInFinder(result) }
+            ] + quickLook + [
                 PopoverMenuItem(title: String(localized: "Share…"), systemImage: "square.and.arrow.up") {
                     coordinator.share(result)
                 }
@@ -178,6 +185,8 @@ enum FileSearchActionsMenu {
         let coordinator = core.fileSearchCoordinator
         switch shortcut {
         case .toggleFavorite: core.favorites.toggle(result)
+        case .quickLook where QuickLookPolicy.supports(result.url, isDirectory: result.isDirectory):
+            coordinator.toggleQuickLook(result)
         case .copyFile: coordinator.copyFile(result)
         case .copyName: coordinator.copyName(result)
         case .copyPath: coordinator.copyPath(result)

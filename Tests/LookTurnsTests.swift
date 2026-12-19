@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @MainActor
 final class AppSettings {
@@ -7,6 +7,7 @@ final class AppSettings {
 
 enum Permissions {
     static func ensureAccessibility() -> Bool { false }
+    static func canControl(_ app: NSRunningApplication, prompt: Bool) -> Bool { false }
 }
 
 @main
